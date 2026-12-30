@@ -163,7 +163,7 @@ const C = (() => {
   function sync() {
     clearTimeout(timer); timer = 0; if (!user || !S.sync?.in) return Promise.resolve(); if (busy) { again = true; return busy; }
     tell('busy'); return busy = (async () => { again = false; for (let i = 0; i < 6; i++) if (await round() !== 'again') { S.sync.at = Date.now(); keep(); return; } throw Error('busy'); })()
-      .then(() => tell('ok'), e => { if (e.message !== 'stop') { console.warn('sync', e.message); out.why = e.status === 429 ? 'full' : ''; } tell(e.message === 'stop' ? '' : 'error'); })
+      .then(() => tell('ok'), e => { if (e.message !== 'stop') { console.warn('sync', e.message); out.why = e.status === 429 ? 'full' : e.status === 403 ? 'rules' : ''; } tell(e.message === 'stop' ? '' : 'error'); })
       .finally(() => { busy = null; if (again) { again = false; later(500); } });
   }
   const later = (ms = 2500) => { if (!user || !S.sync?.in) return; clearTimeout(timer); timer = setTimeout(sync, ms); };

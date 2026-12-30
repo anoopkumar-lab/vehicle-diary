@@ -14,6 +14,6 @@ Plain HTML, CSS and JavaScript with no build step. Open `index.html` through any
 
 ## Sign-in and sharing
 
-Both are off while `CLOUD` in `cloud-config.js` is `null`. To turn them on, create a Firebase project with Google sign-in and a Firestore database, publish `firestore.rules` there, add the site to the authorised domains, and put the web app's `firebaseConfig` in `cloud-config.js`. The free plan is enough.
+`cloud-config.js` names the Firebase project; `null` there switches both off. To use your own, create a Firebase project with Google sign-in and a Firestore database, publish `firestore.rules` there, add the site to the authorised domains, and put the web app's `firebaseConfig` in `cloud-config.js`. The free plan is enough.
 
 `tools/test-rules.js` checks the rules and `tools/test-cloud.js` runs several phones and people together, both against the Firestore emulator.
