@@ -1,5 +1,5 @@
 // Keeps the whole app on the phone so it works with no network. Raise V with every release.
-const V='vehicle-diary-4',F=['./','index.html','style.css','logic.js','art.js','forms.js','cloud-config.js','cloud.js','account.js','app.js','privacy.html','manifest.json','icon-192.png','fonts/barlow-latin-500-normal.woff2','fonts/barlow-latin-600-normal.woff2','fonts/barlow-condensed-latin-600-normal.woff2','fonts/barlow-condensed-latin-700-normal.woff2'];
+const V='vehicle-diary-5',F=['./','index.html','style.css','logic.js','art.js','forms.js','cloud-config.js','cloud.js','account.js','app.js','privacy.html','manifest.json','icon-192.png','fonts/barlow-latin-500-normal.woff2','fonts/barlow-latin-600-normal.woff2','fonts/barlow-condensed-latin-600-normal.woff2','fonts/barlow-condensed-latin-700-normal.woff2'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll(F)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('vehicle-diary')&&x!=V).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 // A file shared from another app arrives as a POST. It waits in its own store until the page opens it.

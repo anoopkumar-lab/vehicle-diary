@@ -7,7 +7,7 @@ Track refuelling, services, expenses, trips and reminders for every car, bike an
 - Imports CSV exports from Drivvo; exports a full backup or a spreadsheet
 - Works offline. Records stay in the browser on your device unless you choose to sign in
 - Optional Google sign-in: saves records online, brings them back on another phone, and merges changes made on both
-- Shared vehicles: invite managers, who see everything, and drivers, who add entries and see only their own
+- Shared vehicles: invite family, who see everything and change only their own entries; drivers, who log fuel, trips and fares and see only their own; or managers, who can change everything
 
 Plain HTML, CSS and JavaScript with no build step. Open `index.html` through any web server.
 `tools/test-logic.js` checks the calculations and `tools/test-app.js` drives the app. Fonts: Barlow (SIL Open Font License).

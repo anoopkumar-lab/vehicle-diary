@@ -26,4 +26,5 @@ eq(L.due({ name: 'PUC', once: true, date: '2025-02-25', made: '2025-01-01' }, es
 ok(L.odoClash({ id: 'n', date: '2025-03-10', time: '10:00', odo: 1100 }, es)); ok(L.odoClash({ id: 'n', date: '2025-03-10', time: '10:00', odo: 1460 }, es)); eq(L.odoClash({ id: 'n', date: '2025-03-10', time: '10:00', odo: 1400 }, es), '');
 for (const s of ['', 'hello', '{bad', '##Refuelling\n']) { let t = 0; try { L.read(s); } catch { t = 1; } eq(t, 1); }
 eq(L.periods([], '2022-01-27', '2026-12-29').map(p => p.l), ['2022', '2023', '2024', '2025', '2026']); eq(L.periods([], '2025-11-02', '2026-12-29').length, 5);
+{ const l = [{ id: '1', vid: 'v', t: 'trip', date: '2026-01-02', odo: 120, odo0: 100, amt: 450 }, { id: '2', vid: 'v', t: 'income', date: '2026-01-03', odo: null, amt: 50, name: 'Fares' }, { id: '3', vid: 'v', t: 'trip', date: '2026-01-04', odo: 150, odo0: 120 }], r = L.report(l, '', ''); require('assert').deepEqual([r.income, r.total, r.income_.map(x => x.n + x.a), L.periods(l, '2026-01-01', '2026-01-31')[0].income, L.months(l, {})[0].income], [500, 0, ['Trip fares450', 'Fares50'], 500, 500]); }
 console.log('logic ok');

@@ -8,7 +8,7 @@ const C = (() => {
   const out = { state: '', get on() { return !!cfg; }, get user() { return user; }, get uid() { return user?.uid || ''; }, get signed() { return !!S.sync?.in; } };
   const tell = s => { out.state = s; onCloud(); };
   const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { broken = true; } };
-  const EDIT = ['owner', 'manager'];
+  const EDIT = ['owner', 'manager'], REMS = [...EDIT, 'family']; // who changes the vehicle and everyone's records; who sets reminders
 
   /* ---------- Google sign-in ---------- */
   function ready() {
@@ -127,13 +127,13 @@ const C = (() => {
   }
 
   async function push(v, d, Y, me, same) {
-    const K = Y.v[v.id], role = K.role, P = 'vehicles/' + v.id, ed = EDIT.includes(role), all = [];
+    const K = Y.v[v.id], role = K.role, P = 'vehicles/' + v.id, ed = EDIT.includes(role), rem_ = REMS.includes(role), all = [];
     const es = S.entries.filter(e => e.vid === v.id), rs = S.rem.filter(r => r.vid === v.id), odo = L.odoNow(v, S.entries);
     // Drivers who see only their own records cannot work out when a job was last done, so it is written on the reminder for them.
-    if (ed) { const l = L.asc(es); rs.forEach(r => { const u = L.due({ ...r, pub: null }, l, odo), p = { date: u.lastDate, odo: u.lastOdo, done: u.done }; if (JSON.stringify(p) !== JSON.stringify(r.pub || null)) { r.pub = p; r.m = Math.max(Date.now(), (r.m || 0) + 1); } }); }
+    if (rem_) { const l = L.asc(es); rs.forEach(r => { const u = L.due({ ...r, pub: null }, l, odo), p = { date: u.lastDate, odo: u.lastOdo, done: u.done }; if (JSON.stringify(p) !== JSON.stringify(r.pub || null)) { r.pub = p; r.m = Math.max(Date.now(), (r.m || 0) + 1); } }); }
     const scan = (list, base, kind) => { const has = new Set(); list.forEach(x => { has.add(x.id); x.m ||= 1; if (base[x.id] !== x.m) all.push({ kind, id: x.id, m: x.m, by: x.by || me, x }); }); Object.keys(base).forEach(id => { if (!has.has(id)) all.push({ kind, id, m: Date.now(), dead: 1 }); }); };
-    if (ed) scan(rs, K.r, 'rem'); scan(es, K.e, 'entries');
-    const mine = all.filter(w => ed || w.kind === 'entries' && (w.dead || w.by === me)), veh = ed && v.m !== K.m, count = role === 'driver' ? Math.max(odo, d.odo || 0) : odo;
+    if (rem_) scan(rs, K.r, 'rem'); scan(es, K.e, 'entries');
+    const mine = all.filter(w => ed || w.kind === 'rem' || w.dead || w.by === me), veh = ed && v.m !== K.m, count = role === 'driver' ? Math.max(odo, d.odo || 0) : odo;
     if (!mine.length && !veh && !(ed && d.odo !== undefined && d.odo !== odo)) return;
     let ut = d.ut;
     for (let i = 0; i === 0 || i < mine.length; i += 150) {

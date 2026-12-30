@@ -15,6 +15,7 @@ const L = (() => {
   const COST = { fuel: 1, service: 1, expense: 1 };
   const unit = f => /cng|natural|lpg|metano|hydrogen/i.test(f || '') ? 'kg' : /electric/i.test(f || '') ? 'kWh' : 'L';
   const cost = e => COST[e.t] ? e.amt || 0 : 0;
+  const inc = e => e.t === 'income' || e.t === 'trip' ? e.amt || 0 : 0; // a trip's amount is the fare collected
 
   const key = e => e.date + (e.time || '00:00');
   const asc = (es, vid) => es.filter(e => !vid || e.vid === vid).sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : (a.odo || 0) - (b.odo || 0));
@@ -93,7 +94,7 @@ const L = (() => {
     for (const e of list) {
       const m = e.date.slice(0, 7);
       if (!g[m]) { g[m] = { m, cost: 0, income: 0, es: [], ms: [], from: prev, to: prev }; order.push(m); }
-      const x = g[m]; x.es.push(e); x.cost += cost(e); if (e.t === 'income') x.income += e.amt || 0;
+      const x = g[m]; x.es.push(e); x.cost += cost(e); x.income += inc(e);
       if (ms[e.id]) x.ms.push(ms[e.id]);
       if (e.odo) { if (x.from === null) x.from = e.odo0 || e.odo; if (x.to === null || e.odo > x.to) x.to = e.odo; if (prev === null || e.odo > prev) prev = e.odo; }
     }
@@ -108,12 +109,12 @@ const L = (() => {
     const lo = before ? before.odo : o.length ? Math.min(...o.map(e => e.odo0 || e.odo)) : 0, hi = o.length ? Math.max(...o.map(e => e.odo)) : 0;
     const start = from && before ? from : es.length ? es[0].date : today(), end = to && to < today() ? to : today();
     const days = Math.max(1, day(end) - day(start) + 1), km = Math.max(0, hi - lo);
-    const fuel = sum('fuel'), service = sum('service'), expense = sum('expense'), income = sum('income'), total = r2(fuel + service + expense);
+    const fuel = sum('fuel'), service = sum('service'), expense = sum('expense'), income = r2(es.reduce((s, e) => s + inc(e), 0)), total = r2(fuel + service + expense);
     const fl = es.filter(e => e.t === 'fuel'), eff = fl.filter(e => ms[e.id]).map(e => ({ ...ms[e.id], date: e.date, id: e.id }));
     const by = f => { const g = {}; es.forEach(e => f(e).forEach(([k, a]) => { const x = g[k.toLowerCase()] ||= { n: k, a: 0, c: 0 }; x.a += a; x.c++; })); return Object.values(g).sort((a, b) => b.a - a.a || b.c - a.c); };
     // A visit with one total and no prices per job is named after its first job.
     const jobs = by(e => e.t !== 'service' && e.t !== 'expense' ? [] : e.items.some(i => i.amt) ? [...e.items.filter(i => i.amt).map(i => [i.n, i.amt]), ...(e.amt - e.items.reduce((s, i) => s + (i.amt || 0), 0) > .5 ? [['Other charges', e.amt - e.items.reduce((s, i) => s + (i.amt || 0), 0)]] : [])] : [[e.items[0]?.n || 'Other', e.amt || 0]]);
-    const income_ = by(e => e.t === 'income' ? [[e.name || 'Other', e.amt || 0]] : []);
+    const income_ = by(e => inc(e) ? [[e.t === 'trip' ? 'Trip fares' : e.name || 'Other', e.amt]] : []);
     const st = {}; fl.forEach(e => { if (e.place && e.vol && e.amt) { const x = st[e.place.toLowerCase()] ||= { n: e.place, a: 0, v: 0, c: 0 }; x.a += e.amt; x.v += e.vol; x.c++; } });
     return { es, start, end, days, km, fuel, service, expense, income, total, fl, eff, avg: avgEff(eff), jobs, income_, stations: Object.values(st).map(s => ({ ...s, p: s.a / s.v })).sort((a, b) => a.p - b.p), vol: fl.reduce((s, e) => s + (e.vol || 0), 0) };
   }
@@ -123,7 +124,7 @@ const L = (() => {
     const mi = s => +s.slice(0, 4) * 12 + +s.slice(5, 7) - 1, a = mi(start), z = Math.max(a, mi(end)), n = z - a + 1, step = n <= 13 ? 1 : n <= 39 ? 3 : 12;
     const b = Math.floor(a / step), out = [];
     for (let i = b; i <= Math.floor(z / step); i++) { const m = i * step, y = Math.floor(m / 12), k = m % 12; out.push({ l: step === 1 ? MON[k] : step === 3 ? 'Q' + (k / 3 + 1) : '' + y, l2: step < 12 && (i === b || k === 0) ? '' + y : '', full: step === 1 ? `${MON[k]} ${y}` : step === 3 ? `${MON[k]} to ${MON[k + 2]} ${y}` : '' + y, fuel: 0, service: 0, expense: 0, income: 0 }); }
-    es.forEach(e => { const o = out[Math.floor(mi(e.date) / step) - b]; if (o && o[e.t] !== undefined) o[e.t] += e.amt || 0; });
+    es.forEach(e => { const o = out[Math.floor(mi(e.date) / step) - b], k = e.t === 'trip' ? 'income' : e.t; if (o && o[k] !== undefined) o[k] += e.amt || 0; });
     return out;
   }
 
@@ -254,6 +255,6 @@ const L = (() => {
     const T = s => String(s).replace(/[\\,;]/g, '\\$&').replace(/\n/g, '\\n'), c = s => s.replace(/-/g, '');
     return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Vehicle Diary//EN', ...list.flatMap(x => ['BEGIN:VEVENT', 'UID:' + x.id + '@vehicle-diary', 'DTSTAMP:' + new Date().toISOString().replace(/[-:]|\.\d+/g, ''), 'DTSTART;VALUE=DATE:' + c(x.date), 'SUMMARY:' + T(x.title), 'DESCRIPTION:' + T(x.text), 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-P3D', 'DESCRIPTION:' + T(x.title), 'END:VALARM', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:PT9H', 'DESCRIPTION:' + T(x.title), 'END:VALARM', 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n');
   }
-  return { today, nowT, day, fromDay, addM, MON, dm, dmy, ds, uid, r2, unit, cost, asc, odoNow, mileage, avgEff, pace, nextFill, names, same, lastOf, due, odoClash, months, report, periods, num, date, read, toCSV, fresh, merge, ics, clean: clean_ };
+  return { today, nowT, day, fromDay, addM, MON, dm, dmy, ds, uid, r2, unit, cost, inc, asc, odoNow, mileage, avgEff, pace, nextFill, names, same, lastOf, due, odoClash, months, report, periods, num, date, read, toCSV, fresh, merge, ics, clean: clean_ };
 })();
 if (typeof module !== 'undefined') module.exports = L;

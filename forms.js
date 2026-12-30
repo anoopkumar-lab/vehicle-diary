@@ -8,6 +8,8 @@ const JOBS = v => two(v) ? ['General Service', 'Oil Change', 'Air Filter', 'Spar
 const COSTS = ['Insurance', 'PUC', 'FASTag', 'Toll', 'Parking', 'Washing', 'Road Tax', 'Accessories', 'Fine', 'Loan EMI', 'Registration'];
 const EARN = ['Transport', 'Ride sharing', 'Rent', 'Refund', 'Insurance claim', 'Vehicle sale'];
 const CHECKS = { 'Before a long trip': ['Tyre pressure, spare too', 'Engine oil level', 'Coolant level', 'Brakes', 'All lights and horn', 'Wipers and washer', 'Tool kit and jack', 'Licence, RC, insurance and PUC', 'FASTag balance'], 'Weekly look': ['Tyre pressure', 'Lights and horn', 'Brakes feel normal', 'No leaks underneath', 'Fuel level'], 'After a service': ['Jobs done match the bill', 'Oil level', 'Brakes feel normal', 'No new noises', 'Next service date noted'] };
+const FARES = ['Fares', 'App rides', 'Waiting charge', 'Tip'];
+const kindName = t => t === 'income' && driver() ? 'Fare' : T[t].n;
 const FUELS = ['Petrol', 'Diesel', 'CNG', 'Electric'];
 const PAINT = ['#2f6fd0', '#c62f2b', '#f2f3f4', '#8d949c', '#33373d', '#1f8a5b', '#e0851f', '#7a4b2b'];
 const REM = v => [
@@ -37,9 +39,9 @@ function formBody() {
       + (v.items.length > 1 ? `<div class="f"><span>Cost of each, if you know it</span>${v.items.map((i, n) => `<div class="item"><b>${esc(i.n)}</b><input id="f-i${n}" data-i="${n}" inputmode="decimal" value="${esc(i.amt ?? '')}" aria-label="Cost of ${esc(i.n)}"><button type="button" class="ib" data-a="job" data-v="${esc(i.n)}" aria-label="Remove ${esc(i.n)}">${icon('x')}</button></div>`).join('')}</div>` : '')
       + inp('amt', 'Total cost', { u: S.cur }) + odoBox() + when() + inp('place', fm.t === 'service' ? 'Workshop' : 'Paid to', { txt: 1, list: used(e => e.t === fm.t && e.place) }) + note();
   }
-  if (fm.t === 'income') return inp('name', 'Where from?', { txt: 1, list: [...new Set([...used(e => e.t === 'income' && e.name), ...EARN])] }) + inp('amt', 'Amount', { u: S.cur }) + odoBox() + when() + note();
+  if (fm.t === 'income') return inp('name', 'Where from?', { txt: 1, list: [...new Set([...used(e => e.t === 'income' && e.name), ...(driver() ? FARES : EARN)])] }) + inp('amt', 'Amount', { u: S.cur }) + odoBox() + when() + note();
   if (fm.t === 'reading') return odoBox() + when() + note();
-  if (fm.t === 'trip') return `<div class="two">${inp('from', 'From', { txt: 1, list: used(e => e.t === 'trip' && e.from) })}${inp('to', 'To', { txt: 1, list: used(e => e.t === 'trip' && e.to) })}</div><div class="two">${inp('odo0', 'Start', { u: 'km', ph: '' + odoN() })}${inp('odo', 'End', { u: 'km' })}</div><div id="calc"></div>` + inp('name', 'Purpose', { txt: 1, list: [...new Set([...used(e => e.t === 'trip' && e.name), 'Work', 'Family', 'Holiday'])] }) + when() + note();
+  if (fm.t === 'trip') return `<div class="two">${inp('from', 'From', { txt: 1, list: used(e => e.t === 'trip' && e.from) })}${inp('to', 'To', { txt: 1, list: used(e => e.t === 'trip' && e.to) })}</div><div class="two">${inp('odo0', 'Start', { u: 'km', ph: '' + odoN() })}${inp('odo', 'End', { u: 'km' })}</div><div id="calc"></div>` + (family() ? '' : inp('amt', 'Fare collected (optional)', { u: S.cur })) + inp('name', 'Purpose', { txt: 1, list: [...new Set([...used(e => e.t === 'trip' && e.name), 'Work', 'Family', 'Holiday'])] }) + when() + note();
   if (fm.t === 'check') return chips('name', 'Which list?', [...new Set([...Object.keys(CHECKS), ...used(e => e.t === 'check' && e.name)])]) + `<div class="f"><span>Tick what is fine</span>${v.items.map((i, n) => `<label class="sw" style="margin:0"><input type="checkbox" id="f-c${n}" data-c="${n}" ${i.ok ? 'checked' : ''}><span style="flex:1">${esc(i.n)}</span><button type="button" class="ib" data-a="ckDel" data-v="${n}" aria-label="Remove ${esc(i.n)}">${icon('x')}</button></label>`).join('')}</div><div class="item" style="grid-template-columns:minmax(0,1fr) auto"><input id="f-other" data-k="other" value="${esc(v.other || '')}" placeholder="Add a line" maxlength="100" aria-label="Add a line"><button type="button" class="lnk" data-a="ckAdd">Add</button></div>` + odoBox('Odometer (optional)') + when() + note();
   if (fm.t === 'bell') {
     const kms = v.kind === 'expense' ? [] : [500, 3000, 5000, 7500, 10000, 15000], ms = v.kind === 'expense' ? [1, 3, 6, 12, 36] : [3, 6, 12, 24];
@@ -72,6 +74,7 @@ function built() {
   if (t === 'fuel') Object.assign(e, { fuel: v.fuel, price: N(v.price) || 0, vol: N(v.vol) || 0, full: !!v.full, missed: !!v.missed });
   if (t === 'service' || t === 'expense') e.items = v.items.map(i => N(i.amt) ? { n: i.n, amt: N(i.amt) } : { n: i.n });
   if (t === 'check') { e.items = v.items.map(i => ({ n: i.n, ok: !!i.ok })); e.name = v.name || 'Checklist'; }
+  if (t === 'trip' && N(v.amt)) e.amt = L.r2(N(v.amt));
   if (t === 'trip') Object.assign(e, { odo0: N(v.odo0) ?? (odoN() || null), from: (v.from || '').trim(), to: (v.to || '').trim() });
   if ((t === 'income' || t === 'trip') && v.name) e.name = v.name.trim();
   if (v.place?.trim()) e.place = v.place.trim();
@@ -90,15 +93,16 @@ function openForm(t, id, pre = {}) {
     const e = S.entries.find(e => e.id === id);
     v = e ? structuredClone(e) : { date: L.today(), items: [], ...pre };
     if (t === 'fuel') { const p = list.filter(e => e.t === 'fuel').pop(); if (!e) Object.assign(v, { fuel: p?.fuel || V.fuel, full: p ? p.full !== false : true, price: p?.price || '', place: p?.place || '' }); ed = e ? ['price', 'amt'] : p?.price ? ['price'] : []; }
+    if (t === 'income' && !e && driver()) v.name = 'Fares';
     if (t === 'check' && !e) { v.name = 'Before a long trip'; v.items = CHECKS[v.name].map(n => ({ n })); }
   }
   fm = { t, id, v, ed, fixed: !!pre.name }; drawForm();
 }
-const byline = () => { const e = fm.id && S.entries.find(e => e.id === fm.id), n = e && whoIs(e); return n ? `<p class="small" style="margin-top:14px">Added by ${esc(n)}</p>` : ''; };
+const byline = () => { const e = fm.id && S.entries.find(e => e.id === fm.id), n = e && whoIs(e); return n ? `<p class="small" style="margin-top:14px">Added by ${esc(n)}${locked(e) ? '. Only they, the owner or a manager can change it.' : ''}</p>` : ''; };
 function drawForm() {
   const veh = fm.t === 'veh', k = T[fm.t], ink = ['fuel', 'expense'].includes(fm.t) ? '#17181a' : fm.t === 'bell' ? 'var(--bg)' : '#fff', y = $('#sheet form')?.scrollTop || 0;
-  const title = veh ? (fm.id ? 'Edit vehicle' : 'Add a vehicle') : fm.id ? 'Edit ' + k.n.toLowerCase() : k.n;
-  sheet(`<header ${veh ? '' : `style="--c:${k.c};--ci:${ink}"`}><button class="ib" data-a="close" aria-label="Close">${icon('x')}</button><h2>${title}</h2>${fm.id ? `<button class="ib" data-a="del" aria-label="Delete">${icon('bin')}</button>` : ''}</header><form id="form" novalidate>${byline()}${formBody()}</form><footer><div id="err"></div><button class="btn go" data-a="saveForm">${fm.ok ? 'Save anyway' : 'Save'}</button></footer>`, 'full');
+  const no = !veh && locked(S.entries.find(e => e.id === fm.id)), title = no ? kindName(fm.t) : veh ? (fm.id ? 'Edit vehicle' : 'Add a vehicle') : fm.id ? 'Edit ' + kindName(fm.t).toLowerCase() : kindName(fm.t);
+  sheet(`<header ${veh ? '' : `style="--c:${k.c};--ci:${ink}"`}><button class="ib" data-a="close" aria-label="Close">${icon('x')}</button><h2>${title}</h2>${fm.id && !no ? `<button class="ib" data-a="del" aria-label="Delete">${icon('bin')}</button>` : ''}</header><form id="form" novalidate>${byline()}${no ? `<fieldset disabled>${formBody()}</fieldset>` : formBody()}</form><footer><div id="err"></div>${no ? '<button class="btn" data-a="close">Close</button>' : `<button class="btn go" data-a="saveForm">${fm.ok ? 'Save anyway' : 'Save'}</button>`}</footer>`, 'full');
   $('#sheet form').scrollTop = y; calc(); draft();
 }
 // Keeps a half-filled form if the phone reloads the page.

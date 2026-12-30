@@ -6,15 +6,15 @@ service cloud.firestore {
     function n() { return request.resource.data; }
     function r() { return resource.data; }
     function changed() { return n().diff(r()).affectedKeys(); }
-    function kinds() { return ['manager', 'driver']; }
+    function kinds() { return ['manager', 'driver', 'family']; }
 
     // Vehicles. Only the people on one can see it.
     match /vehicles/{vid} {
       function role() { return r().roles.get(me(), ''); }
       function details() { return n().d is string && n().d.size() <= 4000 && n().m is int && n().odo is int && n().gone is bool; }
       function edit() { return role() in ['owner', 'manager'] && changed().hasOnly(['d', 'm', 'odo', 'rev', 'rrev', 'revs']) && details(); }
-      // A driver may only say that something of theirs changed, and what the odometer shows.
-      function touch() { return role() in kinds() && changed().hasOnly(['odo', 'rev', 'revs']) && n().odo is int && n().rev == request.time && n().revs.diff(r().revs).affectedKeys().hasOnly([me()]) && n().revs[me()] == request.time; }
+      // A driver or family member may only say that something of theirs changed, and what the odometer shows. Family may also say that a reminder changed.
+      function touch() { return role() in kinds() && (changed().hasOnly(['odo', 'rev', 'revs']) || (role() == 'family' && changed().hasOnly(['odo', 'rev', 'rrev', 'revs']) && n().rrev == request.time)) && n().odo is int && n().rev == request.time && n().revs.diff(r().revs).affectedKeys().hasOnly([me()]) && n().revs[me()] == request.time; }
       function people() { return role() == 'owner' && changed().hasOnly(['uids', 'roles']) && r().uids.hasAll(n().uids) && me() in n().uids && n().roles[me()] == 'owner' && n().roles.keys().hasOnly(n().uids) && n().roles.size() == n().uids.size()
         && n().roles.values().removeAll(['owner']).hasOnly(kinds()) && n().roles.values().removeAll(kinds()).size() == 1; }
       function bin() { return role() == 'owner' && changed().hasOnly(['uids', 'roles', 'gone', 'm', 'd', 'odo', 'rev', 'rrev', 'revs']) && details() && n().uids == [me()] && n().roles == {me(): 'owner'}; }
@@ -35,19 +35,20 @@ service cloud.firestore {
       function part() { return get(/databases/$(database)/documents/vehicles/$(vid)).data.roles.get(me(), ''); }
       function sound() { return n().keys().hasOnly(['by', 'm', 'gone', 'd', 'at', 't']) && n().by is string && n().t is string && n().m is int && n().gone is bool && n().d is string && n().d.size() <= 12000 && n().at == request.time; }
 
-      function job() { return part() == 'driver' && n().by == me() && n().t in ['fuel', 'expense', 'trip', 'reading']; }
+      function job() { return part() == 'driver' && n().by == me() && n().t in ['fuel', 'expense', 'trip', 'income', 'reading']; }
+      function kin() { return part() == 'family' && n().by == me(); }
 
-      // Records. A driver adds refuelling, expenses, trips and readings, and sees and changes only their own.
+      // Records. A driver adds refuelling, expenses, trips, fares and readings, and sees and changes only their own. Family sees and adds everything, and changes only their own.
       match /entries/{id} {
-        allow read: if signed() && (part() in ['owner', 'manager'] || (part() == 'driver' && r().by == me()));
-        allow create: if signed() && sound() && (part() in ['owner', 'manager'] || job());
-        allow update: if signed() && sound() && n().by == r().by && (part() in ['owner', 'manager'] || job());
+        allow read: if signed() && (part() in ['owner', 'manager', 'family'] || (part() == 'driver' && r().by == me()));
+        allow create: if signed() && sound() && (part() in ['owner', 'manager'] || job() || kin());
+        allow update: if signed() && sound() && n().by == r().by && (part() in ['owner', 'manager'] || job() || kin());
         allow delete: if signed() && part() == 'owner';
       }
       // Reminders. Everyone on the vehicle sees them; drivers cannot change them.
       match /rem/{id} {
-        allow read: if signed() && part() in ['owner', 'manager', 'driver'];
-        allow create, update: if signed() && sound() && part() in ['owner', 'manager'];
+        allow read: if signed() && part() in ['owner', 'manager', 'driver', 'family'];
+        allow create, update: if signed() && sound() && part() in ['owner', 'manager', 'family'];
         allow delete: if signed() && part() == 'owner';
       }
     }

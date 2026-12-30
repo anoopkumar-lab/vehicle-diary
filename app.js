@@ -12,6 +12,9 @@ const mine = () => memo && memo.id === S.active ? memo.l : (memo = { id: S.activ
 const odoN = () => cv() ? L.odoNow(cv(), S.entries) : 0;
 // Someone driving another person's vehicle sees only their own records on it.
 const driver = (v = cv()) => v?.c?.role === 'driver';
+// A family member sees everything and adds anything, but changes only their own records and not the vehicle.
+const family = (v = cv()) => v?.c?.role === 'family';
+const locked = e => !!e && family(S.vehicles.find(v => v.id === e.vid)) && !!e.by && e.by !== S.sync?.uid;
 const shared = v => Object.values(v?.c?.people || {}).filter(p => p.role).length > 1 || Object.keys(v?.c?.people || {}).length > 1;
 const whoIs = e => { const v = S.vehicles.find(v => v.id === e.vid); return shared(v) ? (e.by && v.c.people[e.by]?.n) || (e.by ? 'Someone who left' : S.sync?.name || '') : ''; };
 const rems = vid => { const v = S.vehicles.find(x => x.id === vid), l = L.asc(S.entries, vid), o = L.odoNow(v, S.entries); return S.rem.filter(r => r.vid === vid).map(r => ({ r, d: L.due(driver(v) ? r : { ...r, pub: null }, l, o) })).filter(x => !x.d.done).sort((a, b) => a.d.rank - b.d.rank); };
@@ -54,7 +57,7 @@ function row(e, ms) {
   if (e.t === 'fuel') { if (m) bits.push(`<b class="small" style="color:var(--ink)">${nf(m.eff, 1)} km/${m.u}</b>`); if (e.vol) bits.push(nf(e.vol, 2) + ' ' + L.unit(e.fuel)); if (!m && e.price) bits.push(rs(e.price) + '/' + L.unit(e.fuel)); if (e.full === false) bits.push('part fill'); }
   if (e.t === 'check') bits.push(`${e.items.filter(i => i.ok).length} of ${e.items.length} fine`);
   const w = whoIs(e); if (w) bits.push(esc(w)); if (find !== null && e.place) bits.push(esc(e.place)); if (find !== null && e.note) bits.push(esc(e.note));
-  return `<button class="row" data-a="edit" data-v="${e.id}"><span class="disc ${e.t}" style="--c:${T[e.t].c}">${icon(e.t)}</span><span class="m"><b>${esc(rowName(e))}${e.items?.length > 1 && e.t !== 'check' ? ` <span class="n">+${e.items.length - 1}</span>` : ''}</b><small>${bits.join(' · ')}</small></span><span class="e"><b>${e.amt ? (e.t === 'income' ? '+' : '') + rs(e.amt) : ''}</b><small>${L.dm(e.date)}</small></span></button>`;
+  return `<button class="row" data-a="edit" data-v="${e.id}"><span class="disc ${e.t}" style="--c:${T[e.t].c}">${icon(e.t)}</span><span class="m"><b>${esc(rowName(e))}${e.items?.length > 1 && e.t !== 'check' ? ` <span class="n">+${e.items.length - 1}</span>` : ''}</b><small>${bits.join(' · ')}</small></span><span class="e"><b>${e.amt ? (L.inc(e) ? '+' : '') + rs(e.amt) : ''}</b><small>${L.dm(e.date)}</small></span></button>`;
 }
 const left = d => { const a = []; if (d.km !== null) a.push(d.km < 0 ? km(-d.km) + ' over' : d.km === 0 ? 'due now' : 'in ' + km(d.km)); if (d.days !== null) a.push(d.days < 0 ? (d.days === -1 ? '1 day' : nf(-d.days) + ' days') + ' late' : d.days === 0 ? 'today' : d.days === 1 ? 'tomorrow' : 'in ' + nf(d.days) + ' days'); const s = a.join(' or '); return s[0].toUpperCase() + s.slice(1); };
 const stc = { over: 'over', soon: 'soon', ok: 'okk' };
@@ -107,17 +110,18 @@ const line = (t, pts, c, f) => chart(t, { type: 'line', pts, c, f, hint: 'Tap th
 
 // What each person on a shared vehicle added in the period.
 function byPerson(es) {
-  const g = {}; es.forEach(e => { const n = whoIs(e), x = g[n] ||= { n, c: 0, fuel: 0, a: 0, inc: 0, km: 0 }; x.c++; x.a += L.cost(e); if (e.t === 'fuel') x.fuel += e.amt || 0; if (e.t === 'income') x.inc += e.amt || 0; if (e.t === 'trip' && e.odo0) x.km += Math.max(0, e.odo - e.odo0); });
+  const g = {}; es.forEach(e => { const n = whoIs(e), x = g[n] ||= { n, c: 0, fuel: 0, a: 0, inc: 0, km: 0 }; x.c++; x.a += L.cost(e); if (e.t === 'fuel') x.fuel += e.amt || 0; x.inc += L.inc(e); if (e.t === 'trip' && e.odo0) x.km += Math.max(0, e.odo - e.odo0); });
   return `<section class="sec"><h2>By person</h2>${Object.values(g).sort((a, b) => b.a - a.a).map(x => `<button class="row" data-a="who" data-v="${esc(x.n)}"><span class="m"><b>${esc(x.n)}</b><small>${[nf(x.c) + ' record' + (x.c > 1 ? 's' : ''), x.km ? km(x.km) + ' of trips' : '', x.fuel ? rs(x.fuel, 0) + ' fuel' : '', x.inc ? rs(x.inc, 0) + ' income' : ''].filter(Boolean).join(' · ')}</small></span><span class="e"><b>${rs(x.a, 0)}</b></span></button>`).join('')}</section>`;
 }
 function reports() {
   charts = []; const all = mine(), [a, b] = span(), R = L.report(all, a, b), P = L.periods(R.es, R.start, R.end); let h = '';
   const sub = `${nf(R.es.length)} record${R.es.length === 1 ? '' : 's'}, ${R.es.length ? L.dmy(R.start) + ' to ' + L.dmy(R.end) : 'none in this period'}`;
+  if (family() && rt === 'income') rt = 'all';
   if (driver()) {
     const t = R.es.filter(e => e.t === 'trip'), f = R.fl.length; rt = 'all';
-    h = big('You have logged', rs(R.total, 0), sub) + nums([['Fuel', rs(R.fuel, 0), `${nf(f)} fill${f === 1 ? '' : 's'}`], ['Expenses', rs(R.expense, 0)], ['Trips', nf(t.length)], ['Trip distance', km(t.reduce((s, e) => s + Math.max(0, e.odo - (e.odo0 || e.odo)), 0))]]) + (R.total ? stack(P, [CS[0], CS[2]], 'Over time') : '') + '<p class="small" style="margin-top:18px">You see only the records you added. The owner sees the full reports.</p>';
+    h = big('You have logged', rs(R.total, 0), sub) + nums([['Fuel', rs(R.fuel, 0), `${nf(f)} fill${f === 1 ? '' : 's'}`], ['Expenses', rs(R.expense, 0)], ['Trips', nf(t.length)], ['Trip distance', km(t.reduce((s, e) => s + Math.max(0, e.odo - (e.odo0 || e.odo)), 0))], ['Fares collected', rs(R.income, 0)], ['Fares after costs', (R.income - R.total < 0 ? '−' : '') + rs(Math.abs(R.income - R.total), 0)]]) + (R.total ? stack(P, [CS[0], CS[2]], 'Over time') : '') + '<p class="small" style="margin-top:18px">You see only the records you added. The owner sees the full reports.</p>';
   } else if (rt === 'all') h = big('You have spent', rs(R.total, 0), sub) + (R.total ? `<div class="split">${CS.filter(c => R[c[0]]).map(c => `<i style="--c:var(--${c[0]});flex:${R[c[0]]}"></i>`).join('')}</div><div class="key">${CS.map(c => `<span><i style="--c:var(--${c[0]})"></i>${c[1]} ${rs(R[c[0]], 0)}</span>`).join('')}</div>` : '')
-    + nums([['Cost per km', R.km ? rs(R.total / R.km, 2) : 'No distance yet'], ['Cost per day', rs(R.total / R.days, 2)], ['Distance', km(R.km), nf(R.km / R.days) + ' km a day'], ['Mileage', R.avg ? nf(R.avg, 1) + ' km/' + R.eff[0].u : 'Needs two full fills'], R.income ? ['Income', rs(R.income, 0)] : 0, R.income ? ['Balance', (R.income - R.total < 0 ? '−' : '') + rs(Math.abs(R.income - R.total), 0)] : 0]) + (R.total ? stack(P, CS, 'Spending over time') : '') + (shared(cv()) && R.es.length ? byPerson(R.es) : '');
+    + nums([['Cost per km', R.km ? rs(R.total / R.km, 2) : 'No distance yet'], ['Cost per day', rs(R.total / R.days, 2)], ['Distance', km(R.km), nf(R.km / R.days) + ' km a day'], ['Mileage', R.avg ? nf(R.avg, 1) + ' km/' + R.eff[0].u : 'Needs two full fills'], R.income && !family() ? ['Income', rs(R.income, 0)] : 0, R.income && !family() ? ['Balance', (R.income - R.total < 0 ? '−' : '') + rs(Math.abs(R.income - R.total), 0)] : 0]) + (R.total ? stack(P, CS, 'Spending over time') : '') + (shared(cv()) && !family() && R.es.length ? byPerson(R.es) : '');
   if (rt === 'fuel') {
     const e = R.eff, s = e.slice().sort((x, y) => x.eff - y.eff), u = e[0]?.u || L.unit(cv().fuel), pr = R.fl.filter(f => f.price), z = e[e.length - 1];
     h = big('Average mileage', R.avg ? `${nf(R.avg, 1)} km/${u}` : 'Not yet', R.avg ? `From ${nf(e.length)} full tank${e.length > 1 ? 's' : ''}, over ${km(e.reduce((q, x) => q + x.dist, 0))}` : 'Fill to full twice and it appears here.')
@@ -127,7 +131,7 @@ function reports() {
   }
   if (rt === 'cost') h = big('Service and expenses', rs(R.service + R.expense, 0), `Service ${rs(R.service, 0)}, expenses ${rs(R.expense, 0)}`) + (R.jobs.length ? stack(P, CS.slice(1), 'Over time') + `<section class="sec"><h2>Where it went</h2>${hbars(R.jobs.slice(0, 15), 'var(--service)')}</section>` : '<p class="none">No services or expenses in this period.</p>');
   if (rt === 'income') h = big('Income', rs(R.income, 0), R.income ? `Balance after costs ${R.income - R.total < 0 ? '−' : ''}${rs(Math.abs(R.income - R.total), 0)}` : 'Log rent, rides or refunds and they add up here.') + (R.income ? stack(P, [['income', 'Income']], 'Over time') + `<section class="sec"><h2>Where it came from</h2>${hbars(R.income_, 'var(--income)')}</section>` : '');
-  return `<header class="top"><div class="wrap">${bar(`<button class="ib" data-a="share" aria-label="Share this summary">${icon('share')}</button>`)}<div class="tabs" ${driver() ? 'hidden' : ''}>${[['all', 'Overview'], ['fuel', 'Fuel'], ['cost', 'Costs'], ['income', 'Income']].map(([k, n]) => `<button data-a="rt" data-v="${k}" aria-pressed="${rt === k}">${n}</button>`).join('')}</div></div></header>
+  return `<header class="top"><div class="wrap">${bar(`<button class="ib" data-a="share" aria-label="Share this summary">${icon('share')}</button>`)}<div class="tabs" ${driver() ? 'hidden' : ''}>${[['all', 'Overview'], ['fuel', 'Fuel'], ['cost', 'Costs'], ['income', 'Income']].filter(([k]) => k !== 'income' || !family()).map(([k, n]) => `<button data-a="rt" data-v="${k}" aria-pressed="${rt === k}">${n}</button>`).join('')}</div></div></header>
   <div class="wrap"><div class="chips one" style="padding-top:14px">${RANGES.map(([k, n]) => `<button class="chip" data-a="range" data-v="${k}" aria-pressed="${range === k}">${n}</button>`).join('')}</div>${range === 'pick' ? `<div class="two"><label class="f"><span>From</span><input type="date" id="ra" value="${esc(cust.a || '')}"></label><label class="f"><span>To</span><input type="date" id="rb" value="${esc(cust.b || '')}"></label></div>` : ''}${h}</div>`;
 }
 
@@ -169,7 +173,7 @@ const mrow = (a, i, t, s) => `<button class="row" data-a="${a}">${icon(i)}<span 
 function more_() {
   const v = cv();
   return `<header class="top"><div class="wrap">${bar('')}</div></header><div class="wrap">${account()}${v.note ? `<p class="note" style="white-space:pre-wrap">${esc(v.note)}</p>` : ''}
-  ${mrow('vehicles', 'list', 'My vehicles', S.vehicles.length === 1 ? 'Add another or switch' : S.vehicles.length + ' vehicles')}${driver() ? '' : mrow('editVeh', 'edit', 'Edit ' + esc(v.name), 'Name, number plate, colour, notes')}${C.on ? mrow('people', 'people', 'People on ' + esc(v.name), peopleLine(v)) : ''}
+  ${mrow('vehicles', 'list', 'My vehicles', S.vehicles.length === 1 ? 'Add another or switch' : S.vehicles.length + ' vehicles')}${driver() || family() ? '' : mrow('editVeh', 'edit', 'Edit ' + esc(v.name), 'Name, number plate, colour, notes')}${C.on ? mrow('people', 'people', 'People on ' + esc(v.name), peopleLine(v)) : ''}
   <section class="sec"><h2>Your data</h2>${mrow('import', 'open', 'Import', 'From Drivvo, a backup or a spreadsheet saved here')}${mrow('backup', 'save', 'Save a backup', S.saved ? `Last saved ${L.dmy(S.saved)}` : 'Not backed up yet')}${mrow('csv', 'chart', 'Export to a spreadsheet', 'Every record as a CSV file')}${canUndo() ? mrow('undoImp', 'back', 'Undo the last import', 'Puts everything back as it was') : ''}</section>
   <section class="sec"><h2>Settings</h2><label class="f" style="margin-top:8px"><span>Currency</span><select id="cur">${['₹', '$', '£', '€', 'AED', 'Rs'].map(c => `<option ${c === S.cur ? 'selected' : ''}>${c}</option>`).join('')}</select></label></section>
   <p class="small" style="margin:24px 0 12px">${C.signed ? 'Your records are on this phone and in your account online. Only you and the people you invite to a vehicle can see them.' : 'Your records stay in this browser on this phone. Nothing is sent anywhere. Clearing the browser’s data removes them, so save a backup now and then.'}${C.on ? ' <a class="lnk" href="privacy.html">Privacy</a>' : ''}</p><button class="btn bad" data-a="wipe">Delete everything</button></div>`;
@@ -273,7 +277,7 @@ const A = {
   close: () => shut(), toast: () => { const f = act; $('#toast').innerHTML = ''; act = null; f?.(); },
   tab: v => { tab = v; find = null; render(); scrollTo(0, 0); }, more: () => { more += 120; render(); },
   find: () => { find = find === null ? '' : null; render(); scrollTo(0, 0); $('#q')?.focus(); },
-  add: () => sheet(`${head('Add to ' + esc(cv().name))}<div class="adds">${(driver() ? ['fuel', 'expense', 'trip', 'reading'] : ['fuel', 'service', 'expense', 'bell', 'trip', 'reading', 'check', 'income']).map(k => `<button data-a="new" data-v="${k}"><span class="disc ${k}" style="--c:${T[k].c}">${icon(k)}</span>${T[k].n}</button>`).join('')}</div>`),
+  add: () => sheet(`${head('Add to ' + esc(cv().name))}<div class="adds">${(driver() ? ['fuel', 'expense', 'trip', 'income', 'reading'] : ['fuel', 'service', 'expense', 'bell', 'trip', 'reading', 'check', ...(family() ? [] : ['income'])]).map(k => `<button data-a="new" data-v="${k}"><span class="disc ${k}" style="--c:${T[k].c}">${icon(k)}</span>${kindName(k)}</button>`).join('')}</div>`),
   new: v => openForm(v), edit: v => openForm(S.entries.find(e => e.id === v).t, v), editRem: v => openForm('bell', v), editVeh: () => openForm('veh', S.active),
   pick: (v, d) => { fm.v[d.k] = v; if (fm.t === 'check' && d.k === 'name') { const l = mine().filter(e => e.t === 'check' && e.name === v).pop(); fm.v.items = (l ? l.items.map(i => i.n) : CHECKS[v] || []).map(n => ({ n })); } drawForm(); },
   tog: (v, d) => { fm.v[d.k] = N(fm.v[d.k]) === +v ? '' : +v; drawForm(); },
