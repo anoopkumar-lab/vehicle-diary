@@ -18,7 +18,7 @@ const L = (() => {
 
   const key = e => e.date + (e.time || '00:00');
   const asc = (es, vid) => es.filter(e => !vid || e.vid === vid).sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : (a.odo || 0) - (b.odo || 0));
-  const odoNow = (v, es) => es.reduce((m, e) => e.vid === v.id && e.odo > m ? e.odo : m, v.odo0 || 0);
+  const odoNow = (v, es) => es.reduce((m, e) => e.vid === v.id && e.odo > m ? e.odo : m, Math.max(v.odo0 || 0, v.c?.role === 'driver' ? v.c.odo || 0 : 0));
 
   // Mileage is measured between two full tanks: distance covered ÷ all fuel put in since the last full tank.
   function mileage(list) {
@@ -60,11 +60,13 @@ const L = (() => {
   function due(r, list, odo) {
     let lastDate = r.lastDate || '', lastOdo = r.lastOdo ?? null, date = null, at = null, done = false;
     const l = lastOf(list, r.name);
+    const p0 = r.pub; // what the owner's phone worked out, for drivers who see only their own records
     if (r.once) {
       date = r.date || null; at = r.odo || null;
-      if (l && (l.date > r.made || (l.date === r.made && (l.m || 0) > (r.m || 0)))) done = true;
+      if (l && (l.date > r.made || (l.date === r.made && (l.m || 0) > (r.m || 0)))) done = true; if (p0?.done) done = true;
     } else {
       if (l && l.date >= lastDate) { lastDate = l.date; if (l.odo) lastOdo = l.odo; }
+      if (p0?.date && p0.date >= lastDate) { lastDate = p0.date; if (p0.odo) lastOdo = p0.odo; }
       if (r.months && lastDate) date = addM(lastDate, r.months);
       if (r.km && lastOdo !== null) at = lastOdo + r.km;
     }
@@ -219,6 +221,9 @@ const L = (() => {
   // A backup may have been edited or damaged, so only known fields of the right type are taken from it.
   function backup(j) {
     if (!Array.isArray(j.vehicles) || !Array.isArray(j.entries)) throw Error('This is not a backup from this app.');
+    const data = clean_(j); return { kind: 'backup', data, lost: j.vehicles.length + j.entries.length - data.vehicles.length - data.entries.length };
+  }
+  function clean_(j) {
     const id = x => /^[\w-]{1,40}$/.test(x) ? x : null, s = (x, n = 500) => typeof x === 'string' ? x.slice(0, n) : '', f = x => typeof x === 'number' && isFinite(x) ? x : null, D = x => { const d = typeof x === 'string' && date(x); return d ? d.date : ''; };
     const out = { vehicles: [], entries: [], rem: [], cur: s(j.cur, 4) || '₹' }, has = new Set();
     for (const v of j.vehicles) if (v && id(v.id) && s(v.name)) { has.add(v.id); out.vehicles.push({ id: v.id, name: s(v.name, 40), type: ['car', 'bike', 'scooter', 'truck'].includes(v.type) ? v.type : 'car', make: s(v.make, 60), plate: s(v.plate, 16), fuel: s(v.fuel, 20) || 'Petrol', tank: f(v.tank), year: f(v.year), color: /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : '#2f6fd0', odo0: f(v.odo0), note: s(v.note), off: !!v.off, m: f(v.m) || 0 }); }
@@ -227,10 +232,10 @@ const L = (() => {
       ['amt', 'vol', 'price', 'odo0'].forEach(k => { if (f(e[k]) !== null) o[k] = e[k]; }); ['fuel', 'place', 'name', 'from', 'to'].forEach(k => { if (s(e[k])) o[k] = s(e[k], 120); });
       if (e.t === 'fuel') { o.full = e.full !== false; o.missed = !!e.missed; }
       if (['service', 'expense', 'check'].includes(e.t)) o.items = (Array.isArray(e.items) ? e.items : []).filter(i => i && s(i.n)).map(i => e.t === 'check' ? { n: s(i.n, 120), ok: !!i.ok } : { n: s(i.n, 120), ...(f(i.amt) ? { amt: i.amt } : {}) });
-      out.entries.push(o);
+      if (id(e.by)) o.by = e.by; out.entries.push(o);
     }
-    for (const r of Array.isArray(j.rem) ? j.rem : []) if (r && id(r.id) && has.has(r.vid) && s(r.name)) out.rem.push({ id: r.id, vid: r.vid, name: s(r.name, 120), kind: r.kind === 'expense' ? 'expense' : 'service', once: !!r.once, km: f(r.km), months: f(r.months), lastDate: D(r.lastDate), lastOdo: f(r.lastOdo), date: D(r.date), odo: f(r.odo), made: D(r.made) || today(), m: f(r.m) || 0 });
-    return { kind: 'backup', data: out, lost: j.vehicles.length + j.entries.length - out.vehicles.length - out.entries.length };
+    for (const r of Array.isArray(j.rem) ? j.rem : []) if (r && id(r.id) && has.has(r.vid) && s(r.name)) out.rem.push({ id: r.id, vid: r.vid, name: s(r.name, 120), kind: r.kind === 'expense' ? 'expense' : 'service', once: !!r.once, km: f(r.km), months: f(r.months), lastDate: D(r.lastDate), lastOdo: f(r.lastOdo), date: D(r.date), odo: f(r.odo), made: D(r.made) || today(), m: f(r.m) || 0, ...(r.pub && typeof r.pub === 'object' ? { pub: { date: D(r.pub.date), odo: f(r.pub.odo), done: !!r.pub.done } } : {}) });
+    return out;
   }
 
   function read(text) {
@@ -249,6 +254,6 @@ const L = (() => {
     const T = s => String(s).replace(/[\\,;]/g, '\\$&').replace(/\n/g, '\\n'), c = s => s.replace(/-/g, '');
     return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Vehicle Diary//EN', ...list.flatMap(x => ['BEGIN:VEVENT', 'UID:' + x.id + '@vehicle-diary', 'DTSTAMP:' + new Date().toISOString().replace(/[-:]|\.\d+/g, ''), 'DTSTART;VALUE=DATE:' + c(x.date), 'SUMMARY:' + T(x.title), 'DESCRIPTION:' + T(x.text), 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-P3D', 'DESCRIPTION:' + T(x.title), 'END:VALARM', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:PT9H', 'DESCRIPTION:' + T(x.title), 'END:VALARM', 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n');
   }
-  return { today, nowT, day, fromDay, addM, MON, dm, dmy, ds, uid, r2, unit, cost, asc, odoNow, mileage, avgEff, pace, nextFill, names, same, lastOf, due, odoClash, months, report, periods, num, date, read, toCSV, fresh, merge, ics };
+  return { today, nowT, day, fromDay, addM, MON, dm, dmy, ds, uid, r2, unit, cost, asc, odoNow, mileage, avgEff, pace, nextFill, names, same, lastOf, due, odoClash, months, report, periods, num, date, read, toCSV, fresh, merge, ics, clean: clean_ };
 })();
 if (typeof module !== 'undefined') module.exports = L;

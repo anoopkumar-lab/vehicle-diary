@@ -67,7 +67,7 @@ function calc() {
 }
 
 function built() {
-  const v = fm.v, t = fm.t, e = { id: fm.id || L.uid(), vid: S.active, t, date: v.date || L.today(), time: v.time || (v.date === L.today() ? L.nowT() : ''), odo: N(v.odo) ? Math.round(N(v.odo)) : null, note: (v.note || '').trim(), m: Date.now() };
+  const v = fm.v, t = fm.t, e = { id: fm.id || L.uid(), vid: S.active, t, date: v.date || L.today(), time: v.time || (v.date === L.today() ? L.nowT() : ''), odo: N(v.odo) ? Math.round(N(v.odo)) : null, note: (v.note || '').trim(), m: Date.now() }, was = S.entries.find(x => x.id === fm.id); if (was?.by) e.by = was.by;
   if (t !== 'reading' && t !== 'check' && t !== 'trip') e.amt = L.r2(N(v.amt) || 0);
   if (t === 'fuel') Object.assign(e, { fuel: v.fuel, price: N(v.price) || 0, vol: N(v.vol) || 0, full: !!v.full, missed: !!v.missed });
   if (t === 'service' || t === 'expense') e.items = v.items.map(i => N(i.amt) ? { n: i.n, amt: N(i.amt) } : { n: i.n });
@@ -94,10 +94,11 @@ function openForm(t, id, pre = {}) {
   }
   fm = { t, id, v, ed, fixed: !!pre.name }; drawForm();
 }
+const byline = () => { const e = fm.id && S.entries.find(e => e.id === fm.id), n = e && whoIs(e); return n ? `<p class="small" style="margin-top:14px">Added by ${esc(n)}</p>` : ''; };
 function drawForm() {
   const veh = fm.t === 'veh', k = T[fm.t], ink = ['fuel', 'expense'].includes(fm.t) ? '#17181a' : fm.t === 'bell' ? 'var(--bg)' : '#fff', y = $('#sheet form')?.scrollTop || 0;
   const title = veh ? (fm.id ? 'Edit vehicle' : 'Add a vehicle') : fm.id ? 'Edit ' + k.n.toLowerCase() : k.n;
-  sheet(`<header ${veh ? '' : `style="--c:${k.c};--ci:${ink}"`}><button class="ib" data-a="close" aria-label="Close">${icon('x')}</button><h2>${title}</h2>${fm.id ? `<button class="ib" data-a="del" aria-label="Delete">${icon('bin')}</button>` : ''}</header><form id="form" novalidate>${formBody()}</form><footer><div id="err"></div><button class="btn go" data-a="saveForm">${fm.ok ? 'Save anyway' : 'Save'}</button></footer>`, 'full');
+  sheet(`<header ${veh ? '' : `style="--c:${k.c};--ci:${ink}"`}><button class="ib" data-a="close" aria-label="Close">${icon('x')}</button><h2>${title}</h2>${fm.id ? `<button class="ib" data-a="del" aria-label="Delete">${icon('bin')}</button>` : ''}</header><form id="form" novalidate>${byline()}${formBody()}</form><footer><div id="err"></div><button class="btn go" data-a="saveForm">${fm.ok ? 'Save anyway' : 'Save'}</button></footer>`, 'full');
   $('#sheet form').scrollTop = y; calc(); draft();
 }
 // Keeps a half-filled form if the phone reloads the page.
@@ -122,7 +123,7 @@ function saveForm() {
   const v = fm.v, bad = m => { $('#err').innerHTML = `<p class="note w" role="alert" style="margin:0 0 10px">${icon('warn')}<span>${esc(m)}</span></p>`; };
   if (fm.t === 'veh') {
     if (!(v.name || v.make || '').trim()) return bad('Give the vehicle a name.');
-    const x = { id: fm.id || L.uid(), name: (v.name || v.make).trim().slice(0, 40), type: v.type, make: (v.make || '').trim(), plate: (v.plate || '').trim().toUpperCase().slice(0, 16), fuel: v.fuel, tank: N(v.tank), year: N(v.year), color: v.color, odo0: N(v.odo0), note: (v.note || '').trim(), off: !!v.off, m: Date.now() };
+    const x = { id: fm.id || L.uid(), name: (v.name || v.make).trim().slice(0, 40), type: v.type, make: (v.make || '').trim(), plate: (v.plate || '').trim().toUpperCase().slice(0, 16), fuel: v.fuel, tank: N(v.tank), year: N(v.year), color: v.color, odo0: N(v.odo0), note: (v.note || '').trim(), off: !!v.off, m: Date.now() }, had = S.vehicles.find(y => y.id === x.id); if (had?.c) x.c = had.c;
     const i = S.vehicles.findIndex(y => y.id === x.id); if (i < 0) { S.vehicles.push(x); S.active = x.id; tab = 'history'; } else S.vehicles[i] = x;
     save(); shut(); return toast(i < 0 ? 'Vehicle added' : 'Saved');
   }
@@ -145,6 +146,6 @@ function saveForm() {
   const i = S.entries.findIndex(x => x.id === e.id), isNew = i < 0; isNew ? S.entries.push(e) : S.entries[i] = e; save(); shut();
   const m = e.t === 'fuel' && L.mileage(mine())[e.id];
   // After logging a job that usually repeats, offer the reminder once.
-  const want = isNew && e.items && REM(cv()).find(r => e.items.some(x => L.same(x.n, r[0])) && !S.rem.some(x => x.vid === S.active && L.same(x.name, r[0])));
+  const want = isNew && e.items && !driver() && REM(cv()).find(r => e.items.some(x => L.same(x.n, r[0])) && !S.rem.some(x => x.vid === S.active && L.same(x.name, r[0])));
   toast(m ? `Saved. ${nf(m.eff, 1)} km/${m.u} on this tank` : 'Saved', want ? ['Remind me next time', () => openForm('bell', null, { name: want[0], kind: want[1], km: want[2], months: want[3] })] : null);
 }

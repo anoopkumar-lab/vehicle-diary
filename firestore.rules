@@ -1,0 +1,65 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function n() { return request.resource.data; }
+    function r() { return resource.data; }
+    function changed() { return n().diff(r()).affectedKeys(); }
+    function kinds() { return ['manager', 'driver']; }
+
+    // Vehicles. Only the people on one can see it.
+    match /vehicles/{vid} {
+      function role() { return r().roles.get(me(), ''); }
+      function details() { return n().d is string && n().d.size() <= 4000 && n().m is int && n().odo is int && n().gone is bool; }
+      function edit() { return role() in ['owner', 'manager'] && changed().hasOnly(['d', 'm', 'odo', 'rev', 'rrev', 'revs']) && details(); }
+      // A driver may only say that something of theirs changed, and what the odometer shows.
+      function touch() { return role() in kinds() && changed().hasOnly(['odo', 'rev', 'revs']) && n().odo is int && n().rev == request.time && n().revs.diff(r().revs).affectedKeys().hasOnly([me()]) && n().revs[me()] == request.time; }
+      function people() { return role() == 'owner' && changed().hasOnly(['uids', 'roles']) && r().uids.hasAll(n().uids) && me() in n().uids && n().roles[me()] == 'owner' && n().roles.keys().hasOnly(n().uids) && n().roles.size() == n().uids.size()
+        && n().roles.values().removeAll(['owner']).hasOnly(kinds()) && n().roles.values().removeAll(kinds()).size() == 1; }
+      function bin() { return role() == 'owner' && changed().hasOnly(['uids', 'roles', 'gone', 'm', 'd', 'odo', 'rev', 'rrev', 'revs']) && details() && n().uids == [me()] && n().roles == {me(): 'owner'}; }
+      function leave() { return role() in kinds() && changed().hasOnly(['uids', 'roles']) && n().uids == r().uids.removeAll([me()]) && n().roles.diff(r().roles).removedKeys() == [me()].toSet() && n().roles.diff(r().roles).affectedKeys() == [me()].toSet(); }
+      // Joining needs an unused invitation from the owner, used up in the same step.
+      function join() {
+        let c = get(/databases/$(database)/documents/invites/$(n().join)).data;
+        return !(me() in r().uids) && r().gone == false && changed().hasOnly(['uids', 'roles', 'names', 'join']) && n().uids == r().uids.concat([me()]) && n().uids.size() <= 40
+          && n().roles.diff(r().roles).affectedKeys().hasOnly([me()]) && n().roles[me()] == c.role && n().names.diff(r().names).affectedKeys().hasOnly([me()]) && n().names[me()] is string && n().names[me()].size() <= 40
+          && c.owner == r().owner && vid in c.vids && c.used == '' && request.time < c.at + duration.value(7, 'd') && getAfter(/databases/$(database)/documents/invites/$(n().join)).data.used == me();
+      }
+      allow get: if signed() && me() in r().uids;
+      allow list: if signed() && me() in r().uids;
+      allow create: if signed() && n().keys().hasOnly(['owner', 'uids', 'roles', 'names', 'd', 'm', 'odo', 'gone', 'rev', 'rrev', 'revs', 'join']) && n().owner == me() && n().uids == [me()] && n().roles == {me(): 'owner'} && n().names.keys().hasOnly([me()]) && n().gone == false && details();
+      allow update: if signed() && (edit() || touch() || people() || bin() || leave() || join());
+      allow delete: if signed() && r().owner == me();
+
+      function part() { return get(/databases/$(database)/documents/vehicles/$(vid)).data.roles.get(me(), ''); }
+      function sound() { return n().keys().hasOnly(['by', 'm', 'gone', 'd', 'at', 't']) && n().by is string && n().t is string && n().m is int && n().gone is bool && n().d is string && n().d.size() <= 12000 && n().at == request.time; }
+
+      function job() { return part() == 'driver' && n().by == me() && n().t in ['fuel', 'expense', 'trip', 'reading']; }
+
+      // Records. A driver adds refuelling, expenses, trips and readings, and sees and changes only their own.
+      match /entries/{id} {
+        allow read: if signed() && (part() in ['owner', 'manager'] || (part() == 'driver' && r().by == me()));
+        allow create: if signed() && sound() && (part() in ['owner', 'manager'] || job());
+        allow update: if signed() && sound() && n().by == r().by && (part() in ['owner', 'manager'] || job());
+        allow delete: if signed() && part() == 'owner';
+      }
+      // Reminders. Everyone on the vehicle sees them; drivers cannot change them.
+      match /rem/{id} {
+        allow read: if signed() && part() in ['owner', 'manager', 'driver'];
+        allow create, update: if signed() && sound() && part() in ['owner', 'manager'];
+        allow delete: if signed() && part() == 'owner';
+      }
+    }
+
+    // Invitations. Each works once, for a week. Knowing the whole code is the only way for someone else to look one up.
+    match /invites/{code} {
+      allow get: if signed();
+      allow list: if signed() && r().owner == me();
+      allow create: if signed() && code.matches('^[A-Z2-9]{10}$') && n().keys().hasOnly(['owner', 'from', 'name', 'cars', 'vids', 'role', 'at', 'used']) && n().owner == me() && n().from is string && n().from.size() <= 40 && n().name is string && n().name.size() <= 40
+        && n().cars is string && n().cars.size() <= 500 && n().vids is list && n().vids.size() >= 1 && n().vids.size() <= 10 && n().role in kinds() && n().at == request.time && n().used == '';
+      allow update: if signed() && r().used == '' && changed().hasOnly(['used']) && n().used == me() && r().owner != me();
+      allow delete: if signed() && r().owner == me();
+    }
+  }
+}

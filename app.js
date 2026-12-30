@@ -10,7 +10,11 @@ let S = blank(), tab = 'history', rt = 'all', range = 'all', cust = {}, find = n
 const cv = () => S.vehicles.find(v => v.id === S.active);
 const mine = () => memo && memo.id === S.active ? memo.l : (memo = { id: S.active, l: L.asc(S.entries, S.active) }).l;
 const odoN = () => cv() ? L.odoNow(cv(), S.entries) : 0;
-const rems = vid => { const v = S.vehicles.find(x => x.id === vid), l = L.asc(S.entries, vid), o = L.odoNow(v, S.entries); return S.rem.filter(r => r.vid === vid).map(r => ({ r, d: L.due(r, l, o) })).filter(x => !x.d.done).sort((a, b) => a.d.rank - b.d.rank); };
+// Someone driving another person's vehicle sees only their own records on it.
+const driver = (v = cv()) => v?.c?.role === 'driver';
+const shared = v => Object.values(v?.c?.people || {}).filter(p => p.role).length > 1 || Object.keys(v?.c?.people || {}).length > 1;
+const whoIs = e => { const v = S.vehicles.find(v => v.id === e.vid); return shared(v) ? (e.by && v.c.people[e.by]?.n) || (e.by ? 'Someone who left' : S.sync?.name || '') : ''; };
+const rems = vid => { const v = S.vehicles.find(x => x.id === vid), l = L.asc(S.entries, vid), o = L.odoNow(v, S.entries); return S.rem.filter(r => r.vid === vid).map(r => ({ r, d: L.due(driver(v) ? r : { ...r, pub: null }, l, o) })).filter(x => !x.d.done).sort((a, b) => a.d.rank - b.d.rank); };
 
 function load() {
   let t = null; try { t = localStorage.getItem(KEY); } catch { broken = true; }
@@ -20,8 +24,9 @@ function load() {
 function save(quiet) {
   memo = null; if (!quiet) { S.since++; try { localStorage.removeItem(KEY + '-undo'); } catch { } }
   try { localStorage.setItem(KEY, JSON.stringify(S)); broken = false; } catch { broken = true; }
-  render();
+  render(); C.later();
 }
+function render_() { if (find === null) { const y = scrollY; render(); scrollTo(0, y); } }
 
 /* ---------- sheets, toast, back button ---------- */
 let deep = false, back = null;
@@ -48,7 +53,7 @@ function row(e, ms) {
   if (e.t === 'trip' && e.odo0) bits.push(km(e.odo - e.odo0)); if (e.odo) bits.push(km(e.odo));
   if (e.t === 'fuel') { if (m) bits.push(`<b class="small" style="color:var(--ink)">${nf(m.eff, 1)} km/${m.u}</b>`); if (e.vol) bits.push(nf(e.vol, 2) + ' ' + L.unit(e.fuel)); if (!m && e.price) bits.push(rs(e.price) + '/' + L.unit(e.fuel)); if (e.full === false) bits.push('part fill'); }
   if (e.t === 'check') bits.push(`${e.items.filter(i => i.ok).length} of ${e.items.length} fine`);
-  if (find !== null && e.place) bits.push(esc(e.place)); if (find !== null && e.note) bits.push(esc(e.note));
+  const w = whoIs(e); if (w) bits.push(esc(w)); if (find !== null && e.place) bits.push(esc(e.place)); if (find !== null && e.note) bits.push(esc(e.note));
   return `<button class="row" data-a="edit" data-v="${e.id}"><span class="disc ${e.t}" style="--c:${T[e.t].c}">${icon(e.t)}</span><span class="m"><b>${esc(rowName(e))}${e.items?.length > 1 && e.t !== 'check' ? ` <span class="n">+${e.items.length - 1}</span>` : ''}</b><small>${bits.join(' · ')}</small></span><span class="e"><b>${e.amt ? (e.t === 'income' ? '+' : '') + rs(e.amt) : ''}</b><small>${L.dm(e.date)}</small></span></button>`;
 }
 const left = d => { const a = []; if (d.km !== null) a.push(d.km < 0 ? km(-d.km) + ' over' : d.km === 0 ? 'due now' : 'in ' + km(d.km)); if (d.days !== null) a.push(d.days < 0 ? (d.days === -1 ? '1 day' : nf(-d.days) + ' days') + ' late' : d.days === 0 ? 'today' : d.days === 1 ? 'tomorrow' : 'in ' + nf(d.days) + ' days'); const s = a.join(' or '); return s[0].toUpperCase() + s.slice(1); };
@@ -60,14 +65,14 @@ const srch = `<button class="ib" data-a="find" aria-label="Search">${icon('searc
 
 /* ---------- History ---------- */
 function history_() {
-  const v = cv(), all = mine(), ms = L.mileage(all);
+  const v = cv(), all = mine(), ms = driver() ? {} : L.mileage(all);
   if (find !== null) {
     return `<header class="top"><div class="wrap"><div class="bar"><button class="ib" data-a="find" aria-label="Close search">${icon('back')}</button><div style="flex:1;color:var(--ink)"><input id="q" type="search" placeholder="Oil, insurance, a station, 2025" aria-label="Search records" value="${esc(find)}"></div></div></div></header><div class="wrap" id="hits">${hits(ms)}</div>`;
   }
-  const R = rems(v.id), nx = L.nextFill(all), sug = REM(v).filter(r => !S.hide[v.id + r[0]] && !S.rem.some(x => x.vid === v.id && L.same(x.name, r[0])) && (L.lastOf(all, r[0]) || ['Insurance', 'General Service'].includes(r[0])));
+  const R = rems(v.id), nx = driver() ? null : L.nextFill(all), sug = driver() ? [] : REM(v).filter(r => !S.hide[v.id + r[0]] && !S.rem.some(x => x.vid === v.id && L.same(x.name, r[0])) && (L.lastOf(all, r[0]) || ['Insurance', 'General Service'].includes(r[0])));
   const nd = nx && L.day(nx.date) - L.day(L.today()), nk = nx && nx.odo - odoN();
   const cards = [
-    ...(S.since >= 10 ? [`<div><b>Keep a backup</b><small>${S.saved ? 'Last one ' + L.ds(S.saved) : 'Your records are only on this phone'}</small><button class="lnk" data-a="data">Back up now</button></div>`] : []),
+    ...(S.since >= 10 && !C.signed ? [`<div><b>Keep a backup</b><small>${S.saved ? 'Last one ' + L.ds(S.saved) : 'Your records are only on this phone'}</small><button class="lnk" data-a="data">Back up now</button></div>`] : []),
     ...R.map(({ r, d }) => `<button data-a="rem" data-v="${r.id}"><b>${esc(r.name)}</b><small>${target(d)}</small><span class="st ${stc[d.st]}">${left(d)}</span></button>`),
     ...(nx ? [`<div><b>Next ${L.unit(v.fuel) === 'kWh' ? 'charge' : 'refuelling'}</b><small>About ${km(nx.odo)} or ${L.ds(nx.date)}</small><span class="st">${nk <= 0 || nd < 0 ? 'Any day now' : `In ${km(nk)}${nd ? ` or ${nd} day${nd > 1 ? 's' : ''}` : ', maybe today'}`}</span></div>`] : []),
     ...(all.length ? sug.slice(0, 2) : []).map(r => { const l = L.lastOf(all, r[0]); return `<div><b>${esc(r[0])}</b><small>${l ? 'Last one ' + L.ds(l.date) : 'No reminder yet'}</small><p><button class="lnk" data-a="sug" data-v="${esc(r[0])}">Set a reminder</button><button class="lnk mut" data-a="hide" data-v="${esc(r[0])}">Hide</button></p></div>`; })
@@ -75,15 +80,15 @@ function history_() {
   const M = L.months(all, ms); let n = 0, h = '';
   for (let i = 0; i < M.length && n < more; i++) {
     const m = M[i], p = M.slice(i + 1).find(x => x.eff), y = m.m.slice(0, 4), ch = m.eff && p ? (m.eff / p.eff - 1) * 100 : 0; n += m.es.length;
-    const say = Math.abs(ch) >= 5 ? `Mileage ${nf(Math.abs(ch))}% ${ch > 0 ? 'better' : 'lower'} than ${L.MON[p.m.slice(5) - 1]}${p.m.slice(0, 4) !== y ? ' ' + p.m.slice(0, 4) : ''}` : m.km > 0 && m.cost ? `${rs(m.cost / m.km, 2)} per km` : '';
-    h += `<div class="stone"><div class="ms"><i></i><span>${L.MON[m.m.slice(5) - 1]}<small>${y}</small></span></div><p><b>${rs(m.cost, 0)}</b><br><small>${[m.km > 0 ? km(m.km) : '', m.eff ? nf(m.eff, 1) + ' km/' + m.ms[0].u : '', m.income ? rs(m.income) + ' income' : ''].filter(Boolean).join(' · ')}${say ? `<br>${say}` : ''}</small></p></div>` + m.es.slice().reverse().map(e => row(e, ms)).join('');
+    const say = Math.abs(ch) >= 5 ? `Mileage ${nf(Math.abs(ch))}% ${ch > 0 ? 'better' : 'lower'} than ${L.MON[p.m.slice(5) - 1]}${p.m.slice(0, 4) !== y ? ' ' + p.m.slice(0, 4) : ''}` : m.km > 0 && m.cost && !driver() ? `${rs(m.cost / m.km, 2)} per km` : '';
+    h += `<div class="stone"><div class="ms"><i></i><span>${L.MON[m.m.slice(5) - 1]}<small>${y}</small></span></div><p><b>${rs(m.cost, 0)}</b><br><small>${[m.km > 0 && !driver() ? km(m.km) : '', m.eff ? nf(m.eff, 1) + ' km/' + m.ms[0].u : '', m.income ? rs(m.income) + ' income' : ''].filter(Boolean).join(' · ')}${say ? `<br>${say}` : ''}</small></p></div>` + m.es.slice().reverse().map(e => row(e, ms)).join('');
   }
   return `<header class="top"><div class="wrap">${bar(srch)}<div class="scene"><div class="l">${plate(v)}${odo(odoN())}</div>${pic(v)}</div></div><div class="road"></div></header>
   <div class="wrap">${broken ? `<p class="note w">${icon('warn')}<span>This browser is not letting the app save. Export a backup before you close it.</span></p>` : ''}${cards.length ? `<div class="strip">${cards.join('')}</div>` : ''}
-  ${all.length ? h + (n < all.length ? `<button class="btn" style="margin-top:16px" data-a="more">Show older records</button>` : '') : `<div class="none"><h2>Nothing logged yet</h2><p>Start with your next fill, or bring in your old records.</p><button class="btn go" data-a="new" data-v="fuel">Log a refuelling</button><button class="btn" data-a="import">Import from Drivvo or a backup</button></div>`}</div>`;
+  ${all.length ? h + (n < all.length ? `<button class="btn" style="margin-top:16px" data-a="more">Show older records</button>` : '') : `<div class="none"><h2>Nothing logged yet</h2><p>Start with your next fill, ${driver() ? 'and it reaches the owner too.' : 'or bring in your old records.'}</p><button class="btn go" data-a="new" data-v="fuel">Log a refuelling</button>${driver() ? '' : '<button class="btn" data-a="import">Import from Drivvo or a backup</button>'}</div>`}</div>`;
 }
 function hits(ms) {
-  const q = find.trim().toLowerCase().split(/\s+/).filter(Boolean), r = !q.length ? [] : mine().filter(e => { const s = [T[e.t].n, rowName(e), ...(e.items || []).map(i => i.n), e.place, e.note, e.from, e.to, e.name, e.amt, e.odo, L.dmy(e.date), e.date].join(' ').toLowerCase(); return q.every(w => s.includes(w)); }).reverse();
+  const q = find.trim().toLowerCase().split(/\s+/).filter(Boolean), r = !q.length ? [] : mine().filter(e => { const s = [T[e.t].n, rowName(e), ...(e.items || []).map(i => i.n), e.place, e.note, e.from, e.to, e.name, whoIs(e), e.amt, e.odo, L.dmy(e.date), e.date].join(' ').toLowerCase(); return q.every(w => s.includes(w)); }).reverse();
   if (!q.length) return '<p class="none">Search by job, place, note, amount or date.</p>'; if (!r.length) return '<p class="none">No records match that.</p>';
   const c = r.reduce((s, e) => s + L.cost(e), 0); return `<p class="small" style="padding:14px 0 4px">${nf(r.length)} record${r.length > 1 ? 's' : ''}${c ? ', ' + rs(c) + ' in all' : ''}</p>` + r.slice(0, 150).map(e => row(e, ms).replace(L.dm(e.date) + '</small>', L.ds(e.date) + '</small>')).join('');
 }
@@ -100,11 +105,19 @@ const hbars = (xs, c) => { const m = Math.max(...xs.map(x => x.a), 1); return xs
 const stack = (P, cs, t) => chart(t, { type: 'bar', P, cs, hint: 'Tap a column for its figures.', head: ['', ...cs.map(c => c[1]), ...(cs.length > 1 ? ['Total'] : [])], rows: P.slice().reverse().map(p => [p.full, ...cs.map(c => rs(p[c[0]], 0)), ...(cs.length > 1 ? [rs(cs.reduce((s, c) => s + p[c[0]], 0), 0)] : [])]) }, cs.length > 1 ? `<div class="key">${cs.map(c => `<span><i style="--c:var(--${c[0]})"></i>${c[1]}</span>`).join('')}</div>` : '');
 const line = (t, pts, c, f) => chart(t, { type: 'line', pts, c, f, hint: 'Tap the line for each fill.', head: ['Date', t], rows: pts.slice().reverse().map(p => [L.dmy(p.d), f(p.y)]) });
 
+// What each person on a shared vehicle added in the period.
+function byPerson(es) {
+  const g = {}; es.forEach(e => { const n = whoIs(e), x = g[n] ||= { n, c: 0, fuel: 0, a: 0, inc: 0, km: 0 }; x.c++; x.a += L.cost(e); if (e.t === 'fuel') x.fuel += e.amt || 0; if (e.t === 'income') x.inc += e.amt || 0; if (e.t === 'trip' && e.odo0) x.km += Math.max(0, e.odo - e.odo0); });
+  return `<section class="sec"><h2>By person</h2>${Object.values(g).sort((a, b) => b.a - a.a).map(x => `<button class="row" data-a="who" data-v="${esc(x.n)}"><span class="m"><b>${esc(x.n)}</b><small>${[nf(x.c) + ' record' + (x.c > 1 ? 's' : ''), x.km ? km(x.km) + ' of trips' : '', x.fuel ? rs(x.fuel, 0) + ' fuel' : '', x.inc ? rs(x.inc, 0) + ' income' : ''].filter(Boolean).join(' · ')}</small></span><span class="e"><b>${rs(x.a, 0)}</b></span></button>`).join('')}</section>`;
+}
 function reports() {
   charts = []; const all = mine(), [a, b] = span(), R = L.report(all, a, b), P = L.periods(R.es, R.start, R.end); let h = '';
   const sub = `${nf(R.es.length)} record${R.es.length === 1 ? '' : 's'}, ${R.es.length ? L.dmy(R.start) + ' to ' + L.dmy(R.end) : 'none in this period'}`;
-  if (rt === 'all') h = big('You have spent', rs(R.total, 0), sub) + (R.total ? `<div class="split">${CS.filter(c => R[c[0]]).map(c => `<i style="--c:var(--${c[0]});flex:${R[c[0]]}"></i>`).join('')}</div><div class="key">${CS.map(c => `<span><i style="--c:var(--${c[0]})"></i>${c[1]} ${rs(R[c[0]], 0)}</span>`).join('')}</div>` : '')
-    + nums([['Cost per km', R.km ? rs(R.total / R.km, 2) : 'No distance yet'], ['Cost per day', rs(R.total / R.days, 2)], ['Distance', km(R.km), nf(R.km / R.days) + ' km a day'], ['Mileage', R.avg ? nf(R.avg, 1) + ' km/' + R.eff[0].u : 'Needs two full fills'], R.income ? ['Income', rs(R.income, 0)] : 0, R.income ? ['Balance', (R.income - R.total < 0 ? '−' : '') + rs(Math.abs(R.income - R.total), 0)] : 0]) + (R.total ? stack(P, CS, 'Spending over time') : '');
+  if (driver()) {
+    const t = R.es.filter(e => e.t === 'trip'), f = R.fl.length; rt = 'all';
+    h = big('You have logged', rs(R.total, 0), sub) + nums([['Fuel', rs(R.fuel, 0), `${nf(f)} fill${f === 1 ? '' : 's'}`], ['Expenses', rs(R.expense, 0)], ['Trips', nf(t.length)], ['Trip distance', km(t.reduce((s, e) => s + Math.max(0, e.odo - (e.odo0 || e.odo)), 0))]]) + (R.total ? stack(P, [CS[0], CS[2]], 'Over time') : '') + '<p class="small" style="margin-top:18px">You see only the records you added. The owner sees the full reports.</p>';
+  } else if (rt === 'all') h = big('You have spent', rs(R.total, 0), sub) + (R.total ? `<div class="split">${CS.filter(c => R[c[0]]).map(c => `<i style="--c:var(--${c[0]});flex:${R[c[0]]}"></i>`).join('')}</div><div class="key">${CS.map(c => `<span><i style="--c:var(--${c[0]})"></i>${c[1]} ${rs(R[c[0]], 0)}</span>`).join('')}</div>` : '')
+    + nums([['Cost per km', R.km ? rs(R.total / R.km, 2) : 'No distance yet'], ['Cost per day', rs(R.total / R.days, 2)], ['Distance', km(R.km), nf(R.km / R.days) + ' km a day'], ['Mileage', R.avg ? nf(R.avg, 1) + ' km/' + R.eff[0].u : 'Needs two full fills'], R.income ? ['Income', rs(R.income, 0)] : 0, R.income ? ['Balance', (R.income - R.total < 0 ? '−' : '') + rs(Math.abs(R.income - R.total), 0)] : 0]) + (R.total ? stack(P, CS, 'Spending over time') : '') + (shared(cv()) && R.es.length ? byPerson(R.es) : '');
   if (rt === 'fuel') {
     const e = R.eff, s = e.slice().sort((x, y) => x.eff - y.eff), u = e[0]?.u || L.unit(cv().fuel), pr = R.fl.filter(f => f.price), z = e[e.length - 1];
     h = big('Average mileage', R.avg ? `${nf(R.avg, 1)} km/${u}` : 'Not yet', R.avg ? `From ${nf(e.length)} full tank${e.length > 1 ? 's' : ''}, over ${km(e.reduce((q, x) => q + x.dist, 0))}` : 'Fill to full twice and it appears here.')
@@ -114,7 +127,7 @@ function reports() {
   }
   if (rt === 'cost') h = big('Service and expenses', rs(R.service + R.expense, 0), `Service ${rs(R.service, 0)}, expenses ${rs(R.expense, 0)}`) + (R.jobs.length ? stack(P, CS.slice(1), 'Over time') + `<section class="sec"><h2>Where it went</h2>${hbars(R.jobs.slice(0, 15), 'var(--service)')}</section>` : '<p class="none">No services or expenses in this period.</p>');
   if (rt === 'income') h = big('Income', rs(R.income, 0), R.income ? `Balance after costs ${R.income - R.total < 0 ? '−' : ''}${rs(Math.abs(R.income - R.total), 0)}` : 'Log rent, rides or refunds and they add up here.') + (R.income ? stack(P, [['income', 'Income']], 'Over time') + `<section class="sec"><h2>Where it came from</h2>${hbars(R.income_, 'var(--income)')}</section>` : '');
-  return `<header class="top"><div class="wrap">${bar(`<button class="ib" data-a="share" aria-label="Share this summary">${icon('share')}</button>`)}<div class="tabs">${[['all', 'Overview'], ['fuel', 'Fuel'], ['cost', 'Costs'], ['income', 'Income']].map(([k, n]) => `<button data-a="rt" data-v="${k}" aria-pressed="${rt === k}">${n}</button>`).join('')}</div></div></header>
+  return `<header class="top"><div class="wrap">${bar(`<button class="ib" data-a="share" aria-label="Share this summary">${icon('share')}</button>`)}<div class="tabs" ${driver() ? 'hidden' : ''}>${[['all', 'Overview'], ['fuel', 'Fuel'], ['cost', 'Costs'], ['income', 'Income']].map(([k, n]) => `<button data-a="rt" data-v="${k}" aria-pressed="${rt === k}">${n}</button>`).join('')}</div></div></header>
   <div class="wrap"><div class="chips one" style="padding-top:14px">${RANGES.map(([k, n]) => `<button class="chip" data-a="range" data-v="${k}" aria-pressed="${range === k}">${n}</button>`).join('')}</div>${range === 'pick' ? `<div class="two"><label class="f"><span>From</span><input type="date" id="ra" value="${esc(cust.a || '')}"></label><label class="f"><span>To</span><input type="date" id="rb" value="${esc(cust.b || '')}"></label></div>` : ''}${h}</div>`;
 }
 
@@ -142,12 +155,12 @@ const point = e => { const el = e.target.closest?.('.chart'); if (!el) return; c
 
 /* ---------- Reminders and More ---------- */
 function reminders() {
-  const v = cv(), R = rems(v.id), done = S.rem.filter(r => r.vid === v.id && r.once && L.due(r, mine(), odoN()).done), sug = REM(v).filter(r => !S.rem.some(x => x.vid === v.id && L.same(x.name, r[0])));
+  const v = cv(), R = rems(v.id), done = driver() ? [] : S.rem.filter(r => r.vid === v.id && r.once && L.due(r, mine(), odoN()).done), sug = driver() ? [] : REM(v).filter(r => !S.rem.some(x => x.vid === v.id && L.same(x.name, r[0])));
   const others = S.vehicles.filter(x => x.id !== v.id && !x.off).map(x => [x, rems(x.id).filter(y => y.d.st !== 'ok').length]).filter(x => x[1]);
   return `<header class="top"><div class="wrap">${bar(R.some(x => x.d.date || x.d.est) ? `<button class="ib" data-a="ics" aria-label="Add to phone calendar">${icon('cal')}</button>` : '')}</div></header><div class="wrap">
   ${others.map(([x, n]) => `<button class="note" style="width:100%" data-a="open" data-v="${x.id}">${esc(x.name)} also has ${n} due. <span class="lnk">Open</span></button>`).join('')}
-  ${R.map(({ r, d }) => { const f = Math.max(r.km && d.km !== null ? 1 - d.km / r.km : 0, r.months && d.days !== null ? 1 - d.days / (r.months * 30.4) : 0); return `<div class="rem"><span class="disc ${r.kind}" style="--c:${T[r.kind].c}">${icon(r.kind)}</span><div class="m"><h3>${esc(r.name)}</h3><p class="mut">${target(d) || 'Add when it was last done'}</p>${d.date || d.at !== null ? `<div class="${stc[d.st]}"><div class="meter"><i style="width:${Math.min(100, Math.max(2, f * 100))}%"></i></div><p class="st">${left(d)}</p></div>` : ''}${d.est && !(d.date && d.date < d.est) ? `<p class="small">At your usual pace, around ${L.ds(d.est)}</p>` : ''}<div class="a"><button class="lnk" data-a="done" data-v="${r.id}">Log it as done</button><button class="lnk mut" data-a="editRem" data-v="${r.id}">Edit</button></div></div></div>`; }).join('') || '<div class="none"><h2>No reminders yet</h2><p>Set one below, by distance, by date, or whichever comes first.</p></div>'}
-  <button class="btn" style="margin-top:18px" data-a="new" data-v="bell">${icon('plus')}New reminder</button>
+  ${R.map(({ r, d }) => { const f = Math.max(r.km && d.km !== null ? 1 - d.km / r.km : 0, r.months && d.days !== null ? 1 - d.days / (r.months * 30.4) : 0); return `<div class="rem"><span class="disc ${r.kind}" style="--c:${T[r.kind].c}">${icon(r.kind)}</span><div class="m"><h3>${esc(r.name)}</h3><p class="mut">${target(d) || 'Add when it was last done'}</p>${d.date || d.at !== null ? `<div class="${stc[d.st]}"><div class="meter"><i style="width:${Math.min(100, Math.max(2, f * 100))}%"></i></div><p class="st">${left(d)}</p></div>` : ''}${d.est && !(d.date && d.date < d.est) ? `<p class="small">At your usual pace, around ${L.ds(d.est)}</p>` : ''}${driver() ? '' : `<div class="a"><button class="lnk" data-a="done" data-v="${r.id}">Log it as done</button><button class="lnk mut" data-a="editRem" data-v="${r.id}">Edit</button></div>`}</div></div>`; }).join('') || '<div class="none"><h2>No reminders yet</h2><p>' + (driver() ? 'The owner has not set any for this vehicle.' : 'Set one below, by distance, by date, or whichever comes first.') + '</p></div>'}
+  <button ${driver() ? 'hidden' : ''} class="btn" style="margin-top:18px" data-a="new" data-v="bell">${icon('plus')}New reminder</button>
   ${sug.length ? `<section class="sec"><h2>Suggested</h2>${sug.map(r => { const l = L.lastOf(mine(), r[0]); return `<button class="row" data-a="sug" data-v="${esc(r[0])}"><span class="disc ${r[1]}" style="--c:${T[r[1]].c}">${icon(r[1])}</span><span class="m"><b>${esc(r[0])}</b><small>${l ? 'Last one ' + L.dmy(l.date) : r[2] ? 'By distance or date' : 'By date'}</small></span><span class="lnk">Set up</span></button>`; }).join('')}</section>` : ''}
   ${done.length ? `<section class="sec"><h2>Finished</h2>${done.map(r => `<button class="row" data-a="editRem" data-v="${r.id}"><span class="m"><b>${esc(r.name)}</b><small>Once only</small></span>${icon('ok')}</button>`).join('')}</section>` : ''}
   <p class="small" style="margin-top:20px">Reminders show when you open the app. For an alert while it is closed, use the calendar button at the top to put them in your phone’s calendar.</p></div>`;
@@ -155,16 +168,16 @@ function reminders() {
 const mrow = (a, i, t, s) => `<button class="row" data-a="${a}">${icon(i)}<span class="m"><b>${t}</b><small>${s}</small></span>${icon('go')}</button>`;
 function more_() {
   const v = cv();
-  return `<header class="top"><div class="wrap">${bar('')}</div></header><div class="wrap">${v.note ? `<p class="note" style="white-space:pre-wrap">${esc(v.note)}</p>` : ''}
-  ${mrow('vehicles', 'list', 'My vehicles', S.vehicles.length === 1 ? 'Add another or switch' : S.vehicles.length + ' vehicles')}${mrow('editVeh', 'edit', 'Edit ' + esc(v.name), 'Name, number plate, colour, notes')}
+  return `<header class="top"><div class="wrap">${bar('')}</div></header><div class="wrap">${account()}${v.note ? `<p class="note" style="white-space:pre-wrap">${esc(v.note)}</p>` : ''}
+  ${mrow('vehicles', 'list', 'My vehicles', S.vehicles.length === 1 ? 'Add another or switch' : S.vehicles.length + ' vehicles')}${driver() ? '' : mrow('editVeh', 'edit', 'Edit ' + esc(v.name), 'Name, number plate, colour, notes')}${C.on ? mrow('people', 'people', 'People on ' + esc(v.name), peopleLine(v)) : ''}
   <section class="sec"><h2>Your data</h2>${mrow('import', 'open', 'Import', 'From Drivvo, a backup or a spreadsheet saved here')}${mrow('backup', 'save', 'Save a backup', S.saved ? `Last saved ${L.dmy(S.saved)}` : 'Not backed up yet')}${mrow('csv', 'chart', 'Export to a spreadsheet', 'Every record as a CSV file')}${canUndo() ? mrow('undoImp', 'back', 'Undo the last import', 'Puts everything back as it was') : ''}</section>
   <section class="sec"><h2>Settings</h2><label class="f" style="margin-top:8px"><span>Currency</span><select id="cur">${['₹', '$', '£', '€', 'AED', 'Rs'].map(c => `<option ${c === S.cur ? 'selected' : ''}>${c}</option>`).join('')}</select></label></section>
-  <p class="small" style="margin:24px 0 12px">Your records stay in this browser on this phone. Nothing is sent anywhere. Clearing the browser’s data removes them, so save a backup now and then.</p><button class="btn bad" data-a="wipe">Delete everything</button></div>`;
+  <p class="small" style="margin:24px 0 12px">${C.signed ? 'Your records are on this phone and in your account online. Only you and the people you invite to a vehicle can see them.' : 'Your records stay in this browser on this phone. Nothing is sent anywhere. Clearing the browser’s data removes them, so save a backup now and then.'}${C.on ? ' <a class="lnk" href="privacy.html">Privacy</a>' : ''}</p><button class="btn bad" data-a="wipe">Delete everything</button></div>`;
 }
 const canUndo = () => { try { return !!localStorage.getItem(KEY + '-undo'); } catch { return false; } };
 
 function hello() {
-  return `<div class="hello"><header class="top"><div class="wrap"><h1 style="padding-top:22px">Vehicle Diary</h1><p style="font-size:18px;margin-top:6px">Fuel, services, papers and costs for every vehicle at home.</p><div class="scene">${pic({ type: 'car', color: '#c62f2b' })}</div></div><div class="road"></div></header><div class="wrap in"><button class="btn go" data-a="new" data-v="veh">Add your first vehicle</button><button class="btn" data-a="import">Import from Drivvo or a backup</button><button class="btn" data-a="sample">Look around with sample data</button><p class="small" style="margin-top:18px">In Drivvo, open History for one vehicle and tap the download arrow at the top to get its CSV file. Each vehicle has its own file. With this app on your home screen, you can also share the file straight to Vehicle Diary.</p></div></div>`;
+  return `<div class="hello"><header class="top"><div class="wrap"><h1 style="padding-top:22px">Vehicle Diary</h1><p style="font-size:18px;margin-top:6px">Fuel, services, papers and costs for every vehicle at home.</p><div class="scene">${pic({ type: 'car', color: '#c62f2b' })}</div></div><div class="road"></div></header><div class="wrap in"><button class="btn go" data-a="new" data-v="veh">Add your first vehicle</button><button class="btn" data-a="import">Import from Drivvo or a backup</button>${C.on ? `<button class="btn" data-a="signIn">${C.state === 'busy' ? 'Getting your vehicles' : C.signed ? 'Signed in as ' + esc(S.sync.email) : 'Sign in with Google'}</button><button class="btn" data-a="askCode">I have an invitation code</button>` : ''}<button class="btn" data-a="sample">Look around with sample data</button><p class="small" style="margin-top:18px">In Drivvo, open History for one vehicle and tap the download arrow at the top to get its CSV file. Each vehicle has its own file. With this app on your home screen, you can also share the file straight to Vehicle Diary.</p></div></div>`;
 }
 
 function render() {
@@ -186,9 +199,9 @@ async function inbox() {
 function nextShared() { if (queue.length && $('#veil').hidden) gotFile(queue.shift()); }
 // The vehicle that already holds most of these records, so sharing the same export again only adds what is new.
 function guess(g) {
-  const named = S.vehicles.find(v => g.name && L.same(v.name, g.name)); if (named) return named.id;
-  let id = null, best = Math.min(3, g.entries.length) - 1; S.vehicles.forEach(v => { const n = g.entries.length - L.fresh(L.asc(S.entries, v.id), g.entries).length; if (n > best) { best = n; id = v.id; } });
-  return id || (S.vehicles.length === 1 && !S.entries.length ? S.active : 'new');
+  const named = S.vehicles.find(v => !driver(v) && g.name && L.same(v.name, g.name)); if (named) return named.id;
+  let id = null, best = Math.min(3, g.entries.length) - 1; S.vehicles.filter(v => !driver(v)).forEach(v => { const n = g.entries.length - L.fresh(L.asc(S.entries, v.id), g.entries).length; if (n > best) { best = n; id = v.id; } });
+  return id || (S.vehicles.length === 1 && !S.entries.length && !driver() ? S.active : 'new');
 }
 function pickFile() { const f = $('#file'); f.value = ''; f.click(); }
 async function gotFile(f) {
@@ -205,14 +218,14 @@ function drawImp() {
   sheet(`<h2>${imp.kind === 'Drivvo' ? 'Drivvo export' : 'Spreadsheet'} found</h2>${imp.groups.map((g, i) => {
     const t = imp.to[i], a = L.asc(g.entries), c = k => a.filter(e => e.t === k).length, f = t.id === 'new' ? a : L.fresh(L.asc(S.entries, t.id), a), dup = a.length - f.length;
     return `<div class="${i ? 'sec' : ''}" style="margin-top:14px">${g.name ? `<h3>${esc(g.name)}</h3>` : ''}<p><b>${nf(a.length)} records</b>, ${L.dmy(a[0].date)} to ${L.dmy(a[a.length - 1].date)}, ${rs(a.reduce((s, e) => s + L.cost(e), 0))} in all.</p><p class="mut">${['fuel', 'service', 'expense', 'income', 'trip', 'reading', 'check'].filter(c).map(k => `${nf(c(k))} ${({ fuel: 'refuelling', service: 'service', expense: 'expense', income: 'income', trip: 'trip', reading: 'reading', check: 'checklist' })[k]}`).join(', ')}. Last odometer ${km(Math.max(0, ...a.map(e => e.odo || 0)))}.</p>${dup ? `<p class="soon">${nf(dup)} already in this vehicle, so they will be skipped.</p>` : ''}
-    <div class="f"><span>Which vehicle is this?</span><div class="chips">${S.vehicles.map(v => `<button class="chip" data-a="impTo" data-i="${i}" data-v="${v.id}" aria-pressed="${t.id === v.id}">${esc(v.name)}</button>`).join('')}<button class="chip" data-a="impTo" data-i="${i}" data-v="new" aria-pressed="${t.id === 'new'}">A new vehicle</button></div></div>
+    <div class="f"><span>Which vehicle is this?</span><div class="chips">${S.vehicles.filter(v => !driver(v)).map(v => `<button class="chip" data-a="impTo" data-i="${i}" data-v="${v.id}" aria-pressed="${t.id === v.id}">${esc(v.name)}</button>`).join('')}<button class="chip" data-a="impTo" data-i="${i}" data-v="new" aria-pressed="${t.id === 'new'}">A new vehicle</button></div></div>
     ${t.id === 'new' ? `<label class="f"><span>Name</span><input id="imp-${i}" data-imp="${i}" maxlength="40" value="${esc(t.name)}" placeholder="What you call it"></label><div class="chips" style="margin-top:10px">${[['car', 'Car'], ['bike', 'Bike'], ['scooter', 'Scooter'], ['truck', 'Van, truck']].map(([k, n]) => `<button class="chip" data-a="impType" data-i="${i}" data-v="${k}" aria-pressed="${t.type === k}">${n}</button>`).join('')}</div>` : ''}</div>`; }).join('')}
   ${imp.bad || sk ? `<p class="note">${[imp.bad ? `${nf(imp.bad)} rows could not be read and will be left out.` : '', sk ? `Not brought in: ${esc(sk)}.` : ''].join(' ')}</p>` : ''}<div id="ierr"></div><button class="btn go" style="margin-top:18px" data-a="impGo">Import</button><button class="btn" data-a="close">Cancel</button>`);
 }
 function impGo(all) {
   const before = JSON.stringify(S); let msg;
   if (imp.kind === 'backup') {
-    if (all) { const d = imp.data; S = { ...blank(), ...d }; msg = `Replaced with ${nf(d.entries.length)} records`; } else { const fresh = !S.vehicles.length, c = L.merge(S, imp.data); if (fresh) S.cur = imp.data.cur; msg = c.v + c.e + c.r + c.u ? `Added ${nf(c.e)} records${c.u ? ` and updated ${c.u}` : ''}` : 'You already have everything in it'; }
+    if (all) { const d = imp.data, sh = new Set(S.vehicles.filter(v => v.c && v.c.role !== 'owner').map(v => v.id)), new_ = new Set(d.vehicles.map(v => v.id)), k = l => l.filter(x => sh.has(x.vid || x.id)); if (S.sync) S.sync.del.push(...S.vehicles.filter(v => !sh.has(v.id) && !new_.has(v.id)).map(v => v.id)); const kc = Object.fromEntries(S.vehicles.map(v => [v.id, v.c])), n = l => l.filter(x => !sh.has(x.vid || x.id)), t = Date.now(); S = { ...blank(), cur: d.cur, sync: S.sync, vehicles: [...n(d.vehicles).map(v => ({ ...v, c: kc[v.id], m: t })), ...k(S.vehicles)], entries: [...n(d.entries).map(e => ({ ...e, m: t })), ...k(S.entries)], rem: [...n(d.rem).map(r => ({ ...r, m: t })), ...k(S.rem)] }; msg = `Replaced with ${nf(d.entries.length)} records`; } else { const fresh = !S.vehicles.length, c = L.merge(S, imp.data); if (fresh) S.cur = imp.data.cur; msg = c.v + c.e + c.r + c.u ? `Added ${nf(c.e)} records${c.u ? ` and updated ${c.u}` : ''}` : 'You already have everything in it'; }
   } else {
     const miss = imp.to.findIndex(t => t.id === 'new' && !t.name.trim()); if (miss > -1) { $('#ierr').innerHTML = `<p class="note w" role="alert">${icon('warn')}<span>Give the new vehicle a name.</span></p>`; return $('#imp-' + miss).focus(); }
     let n = 0; imp.groups.forEach((g, i) => {
@@ -224,7 +237,9 @@ function impGo(all) {
   if (!cv()) S.active = S.vehicles[0]?.id || null; tab = 'history'; more = 60; find = null; save(); try { localStorage.setItem(KEY + '-undo', before); } catch { }
   shut(); scrollTo(0, 0); toast(msg, ['Undo', undoImp]);
 }
-function undoImp() { try { const t = localStorage.getItem(KEY + '-undo'); if (!t) return toast('That can no longer be undone.'); S = { ...blank(), ...JSON.parse(t) }; localStorage.removeItem(KEY + '-undo'); save(true); toast('Import undone'); } catch { toast('That could not be undone.'); } }
+// Putting an earlier state back is itself a change, so it is stamped as one and the online copy follows.
+function restore(t) { const o = { ...blank(), ...JSON.parse(t), sync: S.sync }, now = Date.now(); for (const k of ['vehicles', 'entries', 'rem']) { const m = new Map(S[k].map(x => [x.id, x.m])); o[k].forEach(x => { if (m.get(x.id) !== x.m) x.m = now; }); } if (S.sync) { const has = new Set(o.vehicles.map(v => v.id)); S.sync.del = [...S.sync.del.filter(i => !has.has(i)), ...S.vehicles.filter(v => !has.has(v.id)).map(v => v.id)]; } return o; }
+function undoImp() { try { const t = localStorage.getItem(KEY + '-undo'); if (!t) return toast('That can no longer be undone.'); S = restore(t); localStorage.removeItem(KEY + '-undo'); save(true); toast('Import undone'); } catch { toast('That could not be undone.'); } }
 
 async function give(name, type, text) {
   const blob = new Blob([text], { type });
@@ -247,8 +262,8 @@ function sample() {
   add('smpcar', 330, { t: 'service', odo: 16900, amt: 6240, items: [{ n: 'General Service', amt: 2400 }, { n: 'Oil Change', amt: 2900 }, { n: 'Oil Filter', amt: 940 }], place: 'Family Garage' }); add('smpcar', 351, { t: 'expense', odo: 16400, amt: 12800, items: [{ n: 'Insurance' }] }); add('smpcar', 40, { t: 'expense', odo: 24000, amt: 500, items: [{ n: 'FASTag' }] }); add('smpcar', 150, { t: 'service', odo: 21200, amt: 1800, items: [{ n: 'Wheel Alignment', amt: 700 }, { n: 'Tyre Rotation', amt: 1100 }], place: 'Family Garage' }); add('smpcar', 62, { t: 'trip', odo: 23560, odo0: 23140, from: 'Home', to: 'Beach road', name: 'Holiday' });
   add('smpsct', 70, { t: 'service', odo: 6900, amt: 1450, items: [{ n: 'General Service', amt: 900 }, { n: 'Oil Change', amt: 550 }], place: 'Corner Workshop' });
   const r = (id, vid, name, kind, k, m) => ({ id, vid, name, kind, once: false, km: k, months: m, lastDate: '', lastOdo: null, date: '', odo: null, made: L.today(), m: 1 });
-  S = { ...blank(), vehicles: [V('smpcar', { name: 'Sample car', type: 'car', color: '#2f6fd0', plate: 'SAMPLE 01' }), V('smpsct', { name: 'Sample scooter', type: 'scooter', color: '#c62f2b', plate: 'SAMPLE 02' })], entries: E, rem: [r('smpr1', 'smpcar', 'Insurance', 'expense', null, 12), r('smpr2', 'smpcar', 'Oil Change', 'service', 10000, 12), r('smpr3', 'smpsct', 'General Service', 'service', 3000, 6)], active: 'smpcar', sample: true };
-  save(true); scrollTo(0, 0); toast('This is made-up data', ['Clear it', () => { S = blank(); save(true); }]);
+  S = { ...blank(), sync: S.sync, vehicles: [V('smpcar', { name: 'Sample car', type: 'car', color: '#2f6fd0', plate: 'SAMPLE 01' }), V('smpsct', { name: 'Sample scooter', type: 'scooter', color: '#c62f2b', plate: 'SAMPLE 02' })], entries: E, rem: [r('smpr1', 'smpcar', 'Insurance', 'expense', null, 12), r('smpr2', 'smpcar', 'Oil Change', 'service', 10000, 12), r('smpr3', 'smpsct', 'General Service', 'service', 3000, 6)], active: 'smpcar', sample: true };
+  save(true); scrollTo(0, 0); toast('This is made-up data', ['Clear it', () => { S = { ...blank(), sync: S.sync }; save(true); }]);
 }
 
 /* ---------- taps ---------- */
@@ -258,7 +273,7 @@ const A = {
   close: () => shut(), toast: () => { const f = act; $('#toast').innerHTML = ''; act = null; f?.(); },
   tab: v => { tab = v; find = null; render(); scrollTo(0, 0); }, more: () => { more += 120; render(); },
   find: () => { find = find === null ? '' : null; render(); scrollTo(0, 0); $('#q')?.focus(); },
-  add: () => sheet(`${head('Add to ' + esc(cv().name))}<div class="adds">${['fuel', 'service', 'expense', 'bell', 'trip', 'reading', 'check', 'income'].map(k => `<button data-a="new" data-v="${k}"><span class="disc ${k}" style="--c:${T[k].c}">${icon(k)}</span>${T[k].n}</button>`).join('')}</div>`),
+  add: () => sheet(`${head('Add to ' + esc(cv().name))}<div class="adds">${(driver() ? ['fuel', 'expense', 'trip', 'reading'] : ['fuel', 'service', 'expense', 'bell', 'trip', 'reading', 'check', 'income']).map(k => `<button data-a="new" data-v="${k}"><span class="disc ${k}" style="--c:${T[k].c}">${icon(k)}</span>${T[k].n}</button>`).join('')}</div>`),
   new: v => openForm(v), edit: v => openForm(S.entries.find(e => e.id === v).t, v), editRem: v => openForm('bell', v), editVeh: () => openForm('veh', S.active),
   pick: (v, d) => { fm.v[d.k] = v; if (fm.t === 'check' && d.k === 'name') { const l = mine().filter(e => e.t === 'check' && e.name === v).pop(); fm.v.items = (l ? l.items.map(i => i.n) : CHECKS[v] || []).map(n => ({ n })); } drawForm(); },
   tog: (v, d) => { fm.v[d.k] = N(fm.v[d.k]) === +v ? '' : +v; drawForm(); },
@@ -267,11 +282,11 @@ const A = {
   ckAdd: () => { const n = (fm.v.other || '').trim(); if (n) fm.v.items.push({ n }); fm.v.other = ''; drawForm(); }, ckDel: v => { fm.v.items.splice(+v, 1); drawForm(); },
   saveForm: () => saveForm(),
   del: () => {
-    if (fm.t === 'veh') { const id = fm.id, n = S.entries.filter(e => e.vid === id).length; return sure('Delete ' + esc(cv().name) + '?', `This removes the vehicle, its ${nf(n)} records and its reminders. Save a backup first if you may want them.`, 'Delete vehicle', 'delVeh'); }
-    const k = fm.t === 'bell' ? 'rem' : 'entries', x = S[k].find(e => e.id === fm.id); S[k] = S[k].filter(e => e.id !== x.id); save(); shut(); toast('Deleted', ['Undo', () => { S[k].push(x); save(); }]);
+    if (fm.t === 'veh') { const id = fm.id, n = S.entries.filter(e => e.vid === id).length; return sure('Delete ' + esc(cv().name) + '?', `This removes the vehicle, its ${nf(n)} records and its reminders${shared(cv()) ? ', for everyone on it' : ''}. Save a backup first if you may want them.`, 'Delete vehicle', 'delVeh'); }
+    const k = fm.t === 'bell' ? 'rem' : 'entries', x = S[k].find(e => e.id === fm.id); S[k] = S[k].filter(e => e.id !== x.id); save(); shut(); toast('Deleted', ['Undo', () => { x.m = Date.now(); S[k].push(x); save(); }]);
   },
-  delVeh: () => { const x = JSON.stringify(S), id = S.active; S.vehicles = S.vehicles.filter(v => v.id !== id); S.entries = S.entries.filter(e => e.vid !== id); S.rem = S.rem.filter(r => r.vid !== id); S.active = S.vehicles[0]?.id || null; tab = 'history'; save(); shut(); toast('Vehicle deleted', ['Undo', () => { S = JSON.parse(x); save(); }]); },
-  vehicles: () => sheet(`${head('My vehicles')}${S.vehicles.map(v => { const l = L.asc(S.entries, v.id), y = L.today().slice(0, 4), n = rems(v.id).filter(x => x.d.st !== 'ok').length; return `<button class="veh ${v.id === S.active ? 'on' : ''}" data-a="open" data-v="${v.id}">${pic(v)}<span class="m"><b>${esc(v.name)}</b><small style="display:block">${km(L.odoNow(v, S.entries))}, ${rs(l.filter(e => e.date.startsWith(y)).reduce((s, e) => s + L.cost(e), 0), 0)} in ${y}</small>${n ? `<small class="soon st">${n} reminder${n > 1 ? 's' : ''} due</small>` : ''}</span>${icon('go')}</button>`; }).join('')}<button class="btn go" style="margin-top:18px" data-a="new" data-v="veh">${icon('plus')}Add a vehicle</button>`),
+  delVeh: () => { const x = JSON.stringify(S), id = S.active; S.vehicles = S.vehicles.filter(v => v.id !== id); S.entries = S.entries.filter(e => e.vid !== id); S.rem = S.rem.filter(r => r.vid !== id); S.active = S.vehicles[0]?.id || null; if (S.sync) S.sync.del.push(id); tab = 'history'; save(); shut(); toast('Vehicle deleted', ['Undo', () => { S = restore(x); save(); }]); },
+  vehicles: () => sheet(`${head('My vehicles')}${S.vehicles.map(v => { const l = L.asc(S.entries, v.id), y = L.today().slice(0, 4), n = rems(v.id).filter(x => x.d.st !== 'ok').length; return `<button class="veh ${v.id === S.active ? 'on' : ''}" data-a="open" data-v="${v.id}">${pic(v)}<span class="m"><b>${esc(v.name)}</b><small style="display:block">${km(L.odoNow(v, S.entries))}, ${rs(l.filter(e => e.date.startsWith(y)).reduce((s, e) => s + L.cost(e), 0), 0)} in ${y}</small>${v.c && v.c.role !== 'owner' ? `<small style="display:block">${esc(v.c.people[v.c.owner]?.n || '')}’s vehicle, you are ${v.c.role === 'driver' ? 'a driver' : 'a manager'}</small>` : ''}${n ? `<small class="soon st">${n} reminder${n > 1 ? 's' : ''} due</small>` : ''}</span>${icon('go')}</button>`; }).join('')}<button class="btn go" style="margin-top:18px" data-a="new" data-v="veh">${icon('plus')}Add a vehicle</button>`),
   open: v => { S.active = v; more = 60; find = null; save(true); shut(); scrollTo(0, 0); },
   rem: () => A.tab('reminders'), sug: v => { const r = REM(cv()).find(r => r[0] === v); openForm('bell', null, { name: r[0], kind: r[1], km: r[2] || '', months: r[3] || '' }); }, hide: v => { S.hide[S.active + v] = 1; save(true); },
   done: v => { const r = S.rem.find(r => r.id === v); openForm(r.kind, null, { items: [{ n: r.name }] }); },
@@ -279,14 +294,14 @@ const A = {
   data: () => A.backup(), import: () => pickFile(), backup: () => backup(), csv: async () => { if (await give(`vehicle-diary-${L.today()}.csv`, 'text/csv', L.toCSV(S))) toast('Spreadsheet saved to your downloads'); },
   impTo: (v, d) => { imp.to[d.i].id = v; drawImp(); }, impType: (v, d) => { imp.to[d.i].type = v; drawImp(); }, impGo: () => impGo(), impAll: () => sure('Replace everything?', `Your ${nf(S.entries.length)} records here will be swapped for the ones in the backup. You can undo it until you add something new.`, 'Replace', 'impAllGo'), impAllGo: () => impGo(true), undoImp: () => undoImp(),
   ics: async () => { const l = rems(S.active).map(({ r, d }) => ({ id: r.id, date: [d.date, d.est].filter(Boolean).sort()[0], title: `${r.name}: ${cv().name}`, text: 'Due at ' + target(d) })).filter(x => x.date).map(x => ({ ...x, date: x.date < L.today() ? L.today() : x.date })); if (await give('vehicle-reminders.ics', 'text/calendar', L.ics(l))) toast('Open the saved file to add them to your calendar'); },
-  sample: () => sample(), wipe: () => sure('Delete everything?', `All ${S.vehicles.length} vehicles and ${nf(S.entries.length)} records will be removed from this phone. Save a backup first if you may want them.`, 'Delete everything', 'wipeGo'), wipeGo: () => { S = blank(); tab = 'history'; save(); shut(); toast('Everything was deleted'); }
+  sample: () => sample(), wipe: () => sure('Delete everything?', `All ${S.vehicles.length} vehicles and ${nf(S.entries.length)} records will be removed from this phone. ${C.signed ? 'You will be signed out, and your online copy stays.' : 'Save a backup first if you may want them.'}`, 'Delete everything', 'wipeGo'), wipeGo: async () => { if (C.signed) await C.signOut(); S = blank(); tab = 'history'; save(); shut(); toast('Everything was deleted'); }
 };
 
 function boot() {
   load();
-  document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) { if (b.closest('label')) e.preventDefault(); A[b.dataset.a](b.dataset.v, b.dataset); } else if (e.target.id === 'veil' && !fm) shut(); else point(e); });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) { if (b.closest('label')) e.preventDefault(); (A[b.dataset.a] || AC[b.dataset.a])(b.dataset.v, b.dataset); } else if (e.target.id === 'veil' && !fm) shut(); else point(e); });
   document.addEventListener('pointermove', e => { if (e.target.closest?.('.chart')) point(e); });
-  document.addEventListener('input', e => { const t = e.target; if (t.id === 'q') { find = t.value; $('#hits').innerHTML = hits(L.mileage(mine())); } else if (t.dataset.imp) imp.to[t.dataset.imp].name = t.value; else if (fm && t.closest('#form')) onForm(t); });
+  document.addEventListener('input', e => { const t = e.target; if (t.id === 'q') { find = t.value; $('#hits').innerHTML = hits(driver() ? {} : L.mileage(mine())); } else if (t.dataset.imp) imp.to[t.dataset.imp].name = t.value; else if (fm && t.closest('#form')) onForm(t); });
   document.addEventListener('change', e => { const t = e.target; if (t.id === 'file') gotFile(t.files[0]); if (t.id === 'cur') { S.cur = t.value; save(true); } if (t.id === 'ra' || t.id === 'rb') { cust[t.id === 'ra' ? 'a' : 'b'] = t.value; render(); } });
   document.addEventListener('submit', e => { e.preventDefault(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') shut(); if (e.key === 'Enter' && e.target.id === 'f-other') { e.preventDefault(); A[fm.t === 'check' ? 'ckAdd' : 'jobAdd'](); } });
@@ -297,6 +312,6 @@ function boot() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#veil').hidden) render(); });
   render();
   try { const d = JSON.parse(sessionStorage.getItem('vd-draft')); if (d && Date.now() - d.at < 36e5 && (d.t === 'veh' || S.vehicles.some(v => v.id === d.vid))) { if (d.vid && d.t !== 'veh') { S.active = d.vid; memo = null; render(); } fm = d; drawForm(); } } catch { }
-  inbox();
+  inbox(); C.begin(); invited();
   navigator.storage?.persist?.().catch(() => { });
 }
