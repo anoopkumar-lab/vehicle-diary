@@ -33,6 +33,7 @@ function sheet(html, cls = '') {
 function shut(pop) {
   if ($('#veil').hidden) return; $('#veil').hidden = true; $('#sheet').innerHTML = ''; document.body.classList.remove('lock'); fm = null; imp = null; draft();
   if (!pop && deep) try { history.back(); } catch { } deep = false; if (back?.isConnected) back.focus(); back = null;
+  if (queue.length) setTimeout(nextShared, 400);
 }
 let tt = 0, act = null;
 function toast(m, a) {
@@ -163,7 +164,7 @@ function more_() {
 const canUndo = () => { try { return !!localStorage.getItem(KEY + '-undo'); } catch { return false; } };
 
 function hello() {
-  return `<div class="hello"><header class="top"><div class="wrap"><h1 style="padding-top:22px">Vehicle Diary</h1><p style="font-size:18px;margin-top:6px">Fuel, services, papers and costs for every vehicle at home.</p><div class="scene">${pic({ type: 'car', color: '#c62f2b' })}</div></div><div class="road"></div></header><div class="wrap in"><button class="btn go" data-a="new" data-v="veh">Add your first vehicle</button><button class="btn" data-a="import">Import from Drivvo or a backup</button><button class="btn" data-a="sample">Look around with sample data</button><p class="small" style="margin-top:18px">In Drivvo, open History for one vehicle and tap the download arrow at the top to get its CSV file. Each vehicle has its own file.</p></div></div>`;
+  return `<div class="hello"><header class="top"><div class="wrap"><h1 style="padding-top:22px">Vehicle Diary</h1><p style="font-size:18px;margin-top:6px">Fuel, services, papers and costs for every vehicle at home.</p><div class="scene">${pic({ type: 'car', color: '#c62f2b' })}</div></div><div class="road"></div></header><div class="wrap in"><button class="btn go" data-a="new" data-v="veh">Add your first vehicle</button><button class="btn" data-a="import">Import from Drivvo or a backup</button><button class="btn" data-a="sample">Look around with sample data</button><p class="small" style="margin-top:18px">In Drivvo, open History for one vehicle and tap the download arrow at the top to get its CSV file. Each vehicle has its own file. With this app on your home screen, you can also share the file straight to Vehicle Diary.</p></div></div>`;
 }
 
 function render() {
@@ -174,11 +175,25 @@ function render() {
 }
 
 /* ---------- import and export ---------- */
-let imp = null;
+let imp = null, queue = [];
+// Files shared from other apps, kept by sw.js until now. They open one after another.
+async function inbox() {
+  let n = null; try { n = new URLSearchParams(location.search).get('shared'); } catch { } if (n === null) return;
+  try { history.replaceState(null, '', location.pathname); const c = await caches.open('vd-inbox'); for (const k of await c.keys()) { const r = await c.match(k); queue.push(new File([await r.blob()], decodeURIComponent(r.headers.get('x-name') || 'shared file'))); await c.delete(k); } } catch { }
+  if (!queue.length) return toast('No file came through. Download it, then use Import.');
+  fm ? toast('Finish this form and your shared file opens next.') : nextShared();
+}
+function nextShared() { if (queue.length && $('#veil').hidden) gotFile(queue.shift()); }
+// The vehicle that already holds most of these records, so sharing the same export again only adds what is new.
+function guess(g) {
+  const named = S.vehicles.find(v => g.name && L.same(v.name, g.name)); if (named) return named.id;
+  let id = null, best = Math.min(3, g.entries.length) - 1; S.vehicles.forEach(v => { const n = g.entries.length - L.fresh(L.asc(S.entries, v.id), g.entries).length; if (n > best) { best = n; id = v.id; } });
+  return id || (S.vehicles.length === 1 && !S.entries.length ? S.active : 'new');
+}
 function pickFile() { const f = $('#file'); f.value = ''; f.click(); }
 async function gotFile(f) {
   if (!f) return; if (f.size > 2e7) return toast('That file is too big to be a backup.');
-  try { const r = L.read(await f.text()); imp = { ...r, file: f.name }; if (r.groups) imp.to = r.groups.map(g => { const m = S.vehicles.find(v => g.name && L.same(v.name, g.name)); return { id: m ? m.id : S.vehicles.length === 1 && S.active && !mine().length && r.groups.length === 1 ? S.active : 'new', name: g.name || '', type: 'car' }; }); drawImp(); }
+  try { const r = L.read(await f.text()); imp = { ...r, file: f.name }; if (r.groups) imp.to = r.groups.map(g => ({ id: guess(g), name: g.name || '', type: 'car' })); drawImp(); }
   catch (e) { imp = null; sheet(`<h2>That file did not open</h2><p style="margin:10px 0 18px">${esc(e.message)}</p><button class="btn go" data-a="import">Choose another file</button><button class="btn" data-a="close">Close</button>`); }
 }
 function drawImp() {
@@ -282,5 +297,6 @@ function boot() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#veil').hidden) render(); });
   render();
   try { const d = JSON.parse(sessionStorage.getItem('vd-draft')); if (d && Date.now() - d.at < 36e5 && (d.t === 'veh' || S.vehicles.some(v => v.id === d.vid))) { if (d.vid && d.t !== 'veh') { S.active = d.vid; memo = null; render(); } fm = d; drawForm(); } } catch { }
+  inbox();
   navigator.storage?.persist?.().catch(() => { });
 }
